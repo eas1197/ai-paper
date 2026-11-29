@@ -1,3 +1,4 @@
+from copy import deepcopy
 from pathlib import Path
 import sys
 import tempfile
@@ -83,6 +84,32 @@ class WritingPlanTest(unittest.TestCase):
         del data["review_paths"][1]["transition"]
         with self.assertRaisesRegex(ValueError, "previous gap"):
             writing_plan.render(data)
+
+    def test_explanation_paths_allow_competition_and_require_a_role_for_each_source(self):
+        sources = {"A": {"kind": "literature"}, "B": {"kind": "literature"}}
+        reading = dict.fromkeys(writing_plan.READING_FIELDS, "Recorded fixture detail")
+        unit = {"claim": "Discretion changes the process", "relation": "A competing mechanism",
+                "new_understanding": "The mechanism depends on supervision",
+                "role": "Distinguish discretion from formal requirements", "source_ids": ["A"]}
+        first = {"question": "How does allocation occur?", "explanation": "Formal requirements",
+                 "open_question": "Does supervision alter implementation?", "source_ids": ["A"],
+                 "argument_units": [unit]}
+        second = dict(first, question="When does discretion affect implementation?", explanation="Discretion",
+                      transition="Different observed conduct can distinguish the competing mechanisms",
+                      source_ids=["B"], argument_units=[dict(unit, source_ids=["B"])])
+        data = {"plan_contract": "progressive_v2", "core_readings": {"A": reading, "B": reading},
+                "review_paths": [first, second], "review_synthesis": "Compare conditions across both explanations"}
+        self.assertEqual(writing_plan.progressive_review(data, sources), data["review_synthesis"])
+        single = dict(data, core_readings={"A": reading}, review_paths=[first])
+        self.assertEqual(writing_plan.progressive_review(single, {"A": sources["A"]}), data["review_synthesis"])
+        invalid = deepcopy(data)
+        invalid["review_paths"][1]["argument_units"] = []
+        with self.assertRaisesRegex(ValueError, "Supply argument units"):
+            writing_plan.progressive_review(invalid, sources)
+        invalid = deepcopy(data)
+        invalid["review_paths"][1]["source_ids"].append("A")
+        with self.assertRaisesRegex(ValueError, "needs a role in the argument"):
+            writing_plan.progressive_review(invalid, sources)
 
     def test_precollection_theory_basis_rejects_unsupported_inference(self):
         import importlib.util

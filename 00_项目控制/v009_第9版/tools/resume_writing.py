@@ -369,7 +369,12 @@ def resume(work, folder, prior_review):
             spent += 1
         record = dispatch(area, f"plan_review_{revision}",
                           "Independently review this paragraph-level plan against the actual design and evidence. "
-                          "Check theoretical progression, theory-to-evidence links, section handoffs, traceability and inference limits. Test order only for dependent chapters; verify common scale and synthesis for parallel chapters. Return JSON only: "
+                          "Check theoretical progression, theory-to-evidence links, section handoffs, traceability and inference limits. "
+                          "For weak literature progression, identify the explanation path, argument unit, source ID and failed inferential step. "
+                          "Flag author lists, recycled claims or repeated questions without a substantive transition. "
+                          "Verify that the common assessment gives a warranted reason for this question and grounds the framework. "
+                          "Test order only for dependent chapters; verify common scale and synthesis for parallel chapters. "
+                          "Identify chapters, sections or paragraphs with missing work, misplaced functions or duplicate arguments. Return JSON only: "
                           "decision (pass/conditional_pass/revise/stop), reason and concrete changes if needed.",
                           {**context, "plan_input": packet, "plan_input_sha256": run_mode.digest(packet), "plan": plan.read_text(encoding="utf-8"), "plan_sha256": file_hash(plan)}, reviewer=True)
         review = record["answer"]
