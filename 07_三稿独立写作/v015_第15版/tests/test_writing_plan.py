@@ -96,7 +96,7 @@ class WritingPlanTest(unittest.TestCase):
             sys.path.pop(0)
         note = dict.fromkeys(writing_plan.READING_FIELDS, "Evidence-backed note")
         note["claims"] = [{"claim": "A limited proposition", "kind": "source", "locator": "p. 4",
-                           "requires_fulltext": True, "reading": "relevant_body"}]
+                           "requires_fulltext": False, "reading": "abstract"}]
         dimension = dict.fromkeys((*module.DIMENSION_FIELDS, "conditions", "intermediate_reasoning",
                                   "observable", "counterevidence"), "Theory-derived detail")
         dimension["theory_source_ids"] = ["A"]
@@ -107,22 +107,37 @@ class WritingPlanTest(unittest.TestCase):
                          review_paths=[{"question": "How?", "explanation": "Account", "open_question": "When?",
                                         "source_ids": ["A"], "argument_units": [unit]}])
         literature = {"rows": [{"article_id": "A"}]}
-        module.validate_theory_basis(framework, literature, [])
+        module.validate_theory_basis(framework, literature, [], work=Path.cwd())
         claims = note.pop("claims")
         for invalid_claims in (None, [], ["Unsupported assertion"]):
             with self.subTest(claims=invalid_claims):
                 if invalid_claims is not None:
                     note["claims"] = invalid_claims
                 with self.assertRaisesRegex(ValueError, "evidence-backed claims"):
-                    module.validate_theory_basis(framework, literature, [])
+                    module.validate_theory_basis(framework, literature, [], work=Path.cwd())
         note["claims"] = claims
         dimension["finding"] = "Premature finding"
         with self.assertRaisesRegex(ValueError, "leave findings"):
-            module.validate_theory_basis(framework, literature, [])
+            module.validate_theory_basis(framework, literature, [], work=Path.cwd())
         del dimension["finding"]
-        note["claims"][0]["reading"] = "abstract"
+        note["claims"][0]["requires_fulltext"] = True
         with self.assertRaisesRegex(ValueError, "fulltext-dependent"):
-            module.validate_theory_basis(framework, literature, [])
+            module.validate_theory_basis(framework, literature, [], work=Path.cwd())
+        note["claims"][0]["reading"] = "relevant_body"
+        with self.assertRaisesRegex(ValueError, "article-bound"):
+            module.validate_theory_basis(framework, literature, [], work=Path.cwd())
+        with tempfile.TemporaryDirectory(dir=run_mode.ROOT) as folder:
+            work = Path(folder)
+            snapshot = work / "body.txt"
+            snapshot.write_text("A limited proposition from a synthetic section.", encoding="utf-8")
+            note["claims"][0]["body_evidence"] = {
+                "snapshot": snapshot.name, "sha256": module.sha(snapshot), "article_id": "A",
+                "excerpt": "A limited proposition", "locator": "p. 4", "source_url": "https://example.org/article",
+            }
+            module.validate_theory_basis(framework, literature, [], work=work)
+            snapshot.write_text("Changed body text.", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "snapshot or locator"):
+                module.validate_theory_basis(framework, literature, [], work=work)
 
     def test_default_plan_and_explicit_full_policy(self):
         with tempfile.TemporaryDirectory(dir=run_mode.ROOT) as folder:

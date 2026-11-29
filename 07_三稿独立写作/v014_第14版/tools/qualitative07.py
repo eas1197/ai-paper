@@ -271,6 +271,12 @@ def author_context(task):
         for name, rec in task['language_style']['resources'].items() if name != 'profile'}}
 
 
+def archive_incomplete(path):
+    if path.exists():
+        suffix = sum(1 for archived in path.parent.glob(f"failed_{path.name}_*")) + 1
+        path.rename(path.with_name(f"failed_{path.name}_{suffix:03d}"))
+
+
 def draft_chapters(provider, context, folder, used):
     """Keep chapter requests separate and pass earlier reasoning and references forward."""
     chapters = []
@@ -278,7 +284,14 @@ def draft_chapters(provider, context, folder, used):
         path = folder / f"chapter_{number:03d}"
         request = {"task": context, "chapter_only": chapter, "chapter_number": number,
                    "prior_chapters": chapters}
-        draft, receipt = provider("draft", request, path)
+        saved = path / "chapter_receipt.json"
+        if saved.is_file():
+            if load(path / "chapter_request.json") != request:
+                raise ValueError("Saved chapter request changed")
+            draft, receipt = load(path / "response.json"), load(saved)
+        else:
+            archive_incomplete(path)
+            draft, receipt = provider("draft", request, path)
         ident = receipt["invocation_id"]
         if (not ident or ident in used or verify_locks(receipt["files"])
                 or invocation_receipt(path, "draft", request) != receipt
@@ -329,8 +342,14 @@ def assemble_chapters(task, abstract, chapters):
 def run_loop(task, work, provider=native_provider, context=None):
     """One initial draft plus at most two corrections; never accept on machine checks alone."""
     work = Path(work)
-    work.mkdir(parents=True, exist_ok=False)
-    write(work / 'writing_task.json', task)
+    if work.exists():
+        saved = load(work / "qualitative_gate.json")
+        if (saved["status"] != "blocked" or saved["history"] or load(work / "writing_task.json") != task
+                or task.get("reviewed_writing_plan", {}).get("plan_contract") != "progressive_v2"):
+            raise ValueError("Only an interrupted initial chapter draft may resume in place")
+    else:
+        work.mkdir(parents=True)
+        write(work / 'writing_task.json', task)
     context = author_context(task) if context is None else context
     used = set(task.get('prior_invocations', [])) | {task.get('matrix_review', {}).get('invocation_id')}
     history, previous, feedback = [], None, None
@@ -341,12 +360,13 @@ def run_loop(task, work, provider=native_provider, context=None):
     try:
         for number in range(1, 2 + revisions):
             folder = work / f'attempt_{number:03d}'
-            folder.mkdir()
+            folder.mkdir(exist_ok=True)
             request = {'task': context, 'previous_draft': previous, 'revision_requirements': feedback}
             chapter_drafts = []
             if not previous and task.get("reviewed_writing_plan", {}).get("plan_contract") == "progressive_v2":
                 chapter_drafts = draft_chapters(provider, context, folder, used)
                 request.update(chapter_drafts=chapter_drafts, abstract_only=True)
+            archive_incomplete(folder / 'author')
             draft, author_receipt = provider('draft', request, folder / 'author')
             ident = author_receipt['invocation_id']
             if (not ident or ident in used or verify_locks(author_receipt['files'])
@@ -397,7 +417,7 @@ def run_loop(task, work, provider=native_provider, context=None):
     report = {'status': final_status, 'scope': task.get('scope', 'experimental'), 'formal_eligible': False,
               'pack_id': value_hash(task), 'history': history, 'feedback': feedback,
               'business_quality_automatic': False, 'submission_enabled': False,
-              'output_files': [file_lock(p) for p in sorted(work.rglob('*')) if p.is_file()]}
+              'output_files': [file_lock(p) for p in sorted(work.rglob('*')) if p.is_file() and p != work / 'qualitative_gate.json']}
     write(work / 'qualitative_gate.json', report)
     return {**report, 'attempt_path': str(work)}
 

@@ -265,7 +265,15 @@ def execute(planned, context=None):
             numbers = [int(p.name[8:]) for p in root.glob("attempt_*") if re.fullmatch(r"attempt_\d+", p.name)]
             work = root / f"attempt_{max(numbers, default=0) + 1:03d}"
             provider = (context or {}).get("provider")
-            result = run_loop(load(task_path), work, provider=provider) if provider else run_loop(load(task_path), work)
+            task = load(task_path)
+            if numbers and task.get("reviewed_writing_plan", {}).get("plan_contract") == "progressive_v2":
+                latest = root / f"attempt_{max(numbers):03d}"
+                gate = latest / "qualitative_gate.json"
+                if gate.is_file():
+                    prior = load(gate)
+                    if prior["status"] == "blocked" and not prior["history"] and load(latest / "writing_task.json") == task:
+                        work = latest
+            result = run_loop(task, work, provider=provider) if provider else run_loop(task, work)
             publish_current(work)
             return result
     if planned.get("stage_id") != "07" or planned.get("status") != "ready":

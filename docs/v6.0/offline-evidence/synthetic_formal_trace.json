@@ -1,0 +1,67 @@
+{
+  "scope": "synthetic_offline",
+  "run_id": "synthetic_formal",
+  "formal_eligible": false,
+  "initial": {
+    "zh": {
+      "target": 3,
+      "verified_observations": 3,
+      "unique_added": 3,
+      "deduplicated_or_conflicting": 0,
+      "deficit": 0
+    },
+    "en": {
+      "target": 2,
+      "verified_observations": 2,
+      "unique_added": 2,
+      "deduplicated_or_conflicting": 0,
+      "deficit": 0
+    }
+  },
+  "supplemental": {
+    "zh": {
+      "target": 22,
+      "verified_observations": 22,
+      "unique_added": 22,
+      "deduplicated_or_conflicting": 0,
+      "deficit": 0
+    },
+    "en": {
+      "target": 13,
+      "verified_observations": 13,
+      "unique_added": 13,
+      "deduplicated_or_conflicting": 0,
+      "deficit": 0
+    }
+  },
+  "topic_invocations": [
+    "synthetic-initial",
+    "synthetic-design",
+    "synthetic-final"
+  ],
+  "s08_sha256": "368a5065a8b5cb7eab4a26e34fb7162420fc420776cbe2b6ff4d9d32af40f6d7",
+  "theory_invocation": "synthetic-theory",
+  "collection_sha256": "8c114fc67d40c645dbc1c542fabec0ef0184edace70375761d132cba35947cc1",
+  "matrix_sha256": "b059fafcbdbbc4aa4fd98809aea8f422d554394ee1cf3dd49c43849e5f95bcb0",
+  "plan_sha256": "4accdb3b3a6e26cbee6b988b6588a16d4e7dd0c45896cf923742058781edf055",
+  "plan_invocation": "synthetic-plan_review_0",
+  "chapter_recovery": {
+    "interrupted_chapter": 2,
+    "reused_chapter": 1
+  },
+  "writing_history": [
+    {
+      "attempt": 1,
+      "intake": "needs_review",
+      "author_invocation": "synthetic-v14-4",
+      "chapter_invocations": [
+        "synthetic-v14-1",
+        "synthetic-v14-2",
+        "synthetic-v14-3"
+      ],
+      "review": "accepted",
+      "review_invocation": "synthetic-v14-5"
+    }
+  ],
+  "manuscript_sha256": "2bcd2be19d4caa5a8092c55dbd56fb7cc6ad3c9494f0b72c54bb84f7ed8f403a"
+}

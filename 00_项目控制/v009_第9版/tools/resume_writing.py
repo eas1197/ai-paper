@@ -28,7 +28,16 @@ def dispatch(area, label, instruction, inputs, *, reviewer=False):
     root.mkdir(exist_ok=True)
     for attempt in sorted(root.glob("attempt_*")):
         if (attempt / "validated.json").exists() and load(attempt / "request.json") == request:
-            return load(attempt / "validated.json")
+            record = load(attempt / "validated.json")
+            response = attempt / "response.json"
+            calls = [json.loads(line) for line in (attempt / "events.jsonl").read_text(encoding="utf-8").splitlines()]
+            if (record["model"] != request["model"] or record["answer"] != load(response)
+                    or record["response_sha256"] != file_hash(response)
+                    or not load(attempt / "login.json")["chatgpt"]
+                    or [row["thread_id"] for row in calls if row["type"] == "thread.started"] != [record["thread_id"]]
+                    or not any(row["type"] == "turn.completed" for row in calls)):
+                raise ValueError(f"{label} cached invocation evidence changed")
+            return record
     attempt = root / f"attempt_{len(list(root.glob('attempt_*'))) + 1:03}"
     attempt.mkdir()
     write(attempt / "request.json", request)
@@ -78,8 +87,28 @@ def resume(work, folder, prior_review):
         raise ValueError("Starting matrix evidence differs from the verified receipt")
     context = {"question_binding": contract, "framework": framework, "receipt": receipt,
                "freeze": load(work / "s08_topic.json")}
-    review = load(prior_review)
-    if (review["matrix_sha256"] != file_hash(folder / "analysis_matrix.json")
+    matrix_sha256 = file_hash(folder / "analysis_matrix.json")
+    if manifest["run_mode"] == "formal":
+        topic = load(work / "staged_topic.json")
+        review_inputs = {**context, "matrix": current, "matrix_sha256": matrix_sha256,
+                         "literature": load(work / "merged_literature.json"),
+                         "theories": load(work / "initial/theories.json")}
+        record = dispatch(area, "initial_matrix_review",
+                          "Independently review evidence adequacy, event identity, alternatives, counterexamples, "
+                          "analytical limitations and the match with the frozen question. Return decision "
+                          "(pass/revise/stop), reason, and enumerated changes if revision is required.",
+                          review_inputs, reviewer=True)
+        prior_invocations = {item["invocation_id"] for item in topic["history"]}
+        theory_receipt = folder / "theory_review/provider_receipt.json"
+        if theory_receipt.is_file():
+            prior_invocations.add(load(theory_receipt)["invocation_id"])
+        if record["thread_id"] in prior_invocations:
+            raise ValueError("Initial matrix review must use a separate invocation")
+        review = dict(record["answer"], matrix_sha256=matrix_sha256, reviewer=record["model"],
+                      invocation_id=record["thread_id"])
+    else:
+        review = load(prior_review)
+    if (review["matrix_sha256"] != matrix_sha256
             or review.get("reviewer") != REVIEWER or not review.get("invocation_id")
             or review.get("decision") not in {"revise", "pass", "stop"}):
         raise ValueError("Prior review does not bind this matrix")
@@ -274,9 +303,21 @@ def resume(work, folder, prior_review):
     current["question_binding"] = contract
     matrix_path = folder / "analysis_matrix_reviewed.json"
     write(matrix_path, current)
-    context.update(matrix=current, literature=load(work / "merged_literature.json"),
-                   theories=load(work / "initial/theories.json"))
+    context.update(framework=framework, receipt=receipt, question_binding=contract,
+                   matrix=current, literature=load(work / "merged_literature.json"),
+                   theories=load(work / "initial/theories.json"), matrix_review=review)
     progressive = load(work / "staged_topic.json").get("literature_tracks")
+    if progressive:
+        from provider_receipts import external_receipt
+        theory_directory = folder / "theory_review"
+        ancestor = folder
+        while not theory_directory.is_dir():
+            parent_attempt = load(ancestor / "material_receipt.json")["parent_attempt"]
+            ancestor = ancestor.parent / parent_attempt
+            theory_directory = ancestor / "theory_review"
+        theory_record, theory_request, theory_response = external_receipt(theory_directory, "theory_review")
+        context["theory_review"] = {"receipt": theory_record, "request": load(theory_request),
+                                    "response": load(theory_response)}
     structure_instruction = (
         "Organize chapters after analyzing the matrix. Each chapter has id,title,task,question,prior_understanding,"
         "argument,evidence_use,bridge,sections; assign dimension_ids to empirical chapters and use id conclusion "
@@ -304,8 +345,8 @@ def resume(work, folder, prior_review):
         packet = answer["answer"]
         if progressive:
             packet["plan_contract"] = "progressive_v2"
-            if "core_readings" in framework:
-                packet["core_readings"] = framework["core_readings"]
+            for key in ("core_readings", "review_paths", "review_synthesis"):
+                packet[key] = framework[key]
         packet.update(question_binding=contract, core_question=contract["core_question"],
                       specific_question=contract["specific_question"], method=contract["method"],
                       analysis_matrix=str(matrix_path.relative_to(work)))

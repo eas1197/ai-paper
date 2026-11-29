@@ -65,11 +65,14 @@ def binding(work, directory):
     conversion = load(directory / "conversion.json")
     receipt = load(directory / "material_receipt.json")
     if state.get("literature_tracks") and not receipt.get("parent_attempt"):
+        from framework import validate_theory_basis
         from provider_receipts import external_receipt
+        theory_context = theory_review_request(work, framework)
+        validate_theory_basis(framework, theory_context["literature"], theory_context["theories"], work=work)
         theory_directory = directory / "theory_review"
         review_record, request, response = external_receipt(theory_directory, "theory_review")
         if (receipt.get("theory_review_sha256") != file_hash(theory_directory / "provider_receipt.json")
-                or load(request) != theory_review_request(work, framework)
+                or load(request) != theory_context
                 or load(response).get("decision") != "pass"
                 or review_record["invocation_id"] in {item["invocation_id"] for item in state["history"]}):
             raise ValueError("Frozen theory review differs from the pre-collection framework")

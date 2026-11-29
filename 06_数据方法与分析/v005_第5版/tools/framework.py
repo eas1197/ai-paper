@@ -1,6 +1,6 @@
 """Track a theoretical framework and the evidence used to test it."""
 
-from collect_common import digest
+from collect_common import digest, sha
 
 FRAMEWORK_CONTEXT = ("core_question", "core_concept", "meaning", "choice", "nearest_study",
                      "existing_explanation", "limitation", "proposed_increment", "integration")
@@ -29,7 +29,7 @@ def validate_framework(framework):
     return ids
 
 
-def validate_theory_basis(framework, literature, theories):
+def validate_theory_basis(framework, literature, theories, *, work):
     """Check the evidence contract before directed collection."""
     validate_framework(framework)
     readings = framework.get("core_readings")
@@ -46,10 +46,21 @@ def validate_theory_basis(framework, literature, theories):
             raise ValueError("A core reading must include evidence-backed claims")
         for claim in claims:
             require_text(claim, ("claim", "locator"))
-            if claim.get("kind") not in {"source", "synthesis", "inference"}:
+            if claim.get("kind") not in {"source", "empirical_finding", "synthesis", "inference"}:
                 raise ValueError("Distinguish source claims, synthesis and inference")
             if claim.get("requires_fulltext") and claim.get("reading") != "relevant_body":
                 raise ValueError("A fulltext-dependent claim remains pending")
+            if claim.get("reading") == "relevant_body":
+                evidence = claim.get("body_evidence")
+                if not isinstance(evidence, dict) or evidence.get("article_id") != key:
+                    raise ValueError("Relevant body reading requires an article-bound evidence receipt")
+                require_text(evidence, ("snapshot", "sha256", "excerpt", "locator", "source_url"))
+                snapshot = (work / evidence["snapshot"]).resolve()
+                if (not snapshot.is_relative_to(work.resolve()) or not snapshot.is_file()
+                        or evidence["locator"] != claim["locator"] or not evidence["source_url"].startswith("https://")
+                        or sha(snapshot) != evidence["sha256"]
+                        or evidence["excerpt"] not in snapshot.read_text(encoding="utf-8-sig")):
+                    raise ValueError("Relevant body snapshot or locator does not match the reading receipt")
     from writing_plan import progressive_review
     progressive_review(dict(framework, plan_contract="progressive_v2"),
                        {key: {"kind": "literature"} for key in readings})

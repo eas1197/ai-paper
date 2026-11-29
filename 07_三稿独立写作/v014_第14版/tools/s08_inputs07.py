@@ -147,6 +147,24 @@ def reviewed_plan(run, status_file, locks):
         folder = inside(run, entry["receipt_path"]).parent
         paths.extend(folder / name for name in ("framework.json", "material_receipt.json",
                                                 "conversion.json", "events.jsonl", "response.json"))
+    if packet.get("plan_contract") == "progressive_v2":
+        framework = load(matrix.parent / "framework.json")
+        if (request["inputs"].get("framework") != framework
+                or request["inputs"].get("literature") != load(run / "merged_literature.json")
+                or request["inputs"].get("theories") != load(run / "initial/theories.json")
+                or any(packet[key] != framework[key] for key in ("core_readings", "review_paths", "review_synthesis"))):
+            raise ValueError("Independent plan review differs from the approved theory or source records")
+        from provider_receipts import external_receipt
+        lineage = artifact_lineage(run, matrix.parent)
+        theory_dir = inside(run, lineage[-1]["receipt_path"]).parent / "theory_review"
+        theory_record, theory_request, theory_response = external_receipt(theory_dir, "theory_review")
+        if request["inputs"].get("theory_review") != {
+                "receipt": theory_record, "request": load(theory_request), "response": load(theory_response)}:
+            raise ValueError("Independent plan review lacks the actual theory approval")
+        paths.extend((theory_dir / "provider_receipt.json", theory_request, theory_response))
+        paths.extend(inside(run, claim["body_evidence"]["snapshot"])
+                     for note in framework["core_readings"].values() for claim in note["claims"]
+                     if claim.get("reading") == "relevant_body")
     locks.extend(file_lock(inside(run, path)) for path in paths)
     return matrix, packet, record, spent
 
@@ -209,7 +227,7 @@ def qualitative(source, attempt):
             critical_file = inside(run, exchange["critical_receipt"]["provider_receipt"])
             _, prompt, response = external_receipt(critical_file.parent, "critical")
             locks.extend(file_lock(path) for path in (exchange_file, critical_file, prompt, response))
-            prior.extend([exchange["research_actor"], exchange["critical_actor"]])
+        prior.extend(exchange[key] for key in ("research_actor", "critical_actor") if exchange.get(key))
     if (review["decision"] != "pass" or (not plan and review["reviewer"] != "gpt-6.2-sol")
             or not review["invocation_id"] or review["invocation_id"] in
             set(prior)

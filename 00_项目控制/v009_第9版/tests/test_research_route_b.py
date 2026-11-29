@@ -1,6 +1,7 @@
 import hashlib
 import json
-from contextlib import redirect_stdout
+import os
+from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
 import sys
@@ -284,7 +285,7 @@ class LightReviewTest(unittest.TestCase):
         self.assertTrue(staged_topic.evidence_hash(work, state, work / "merged_literature.json",
                                                   work / "initial/theories.json"))
 
-    def test_formal_light_routes_from_initial_review_through_design_and_s08(self):
+    def test_synthetic_formal_light_same_run_from_exploration_through_export(self):
         version = self.base / "v009_第9版"
         version.mkdir()
         real_version = staged_topic.VERSION
@@ -345,6 +346,211 @@ class LightReviewTest(unittest.TestCase):
             self.assertEqual(review(strict_report(task, design, "synthetic-final", "pass"))["status"], "s08_ready")
             self.assertEqual(cli("s08")["status"], "frozen")
             self.assertFalse(load(work / "s08_topic.json")["formal_eligible"])
+            import qual_materials
+            from framework import DIMENSION_FIELDS, FRAMEWORK_CONTEXT
+
+            literature = load(work / "merged_literature.json")
+            article_id = literature["rows"][0]["article_id"]
+            question = task["question"]
+            dimension = dict.fromkeys((*DIMENSION_FIELDS, "conditions", "intermediate_reasoning",
+                                      "observable", "counterevidence"), "Synthetic reasoning")
+            dimension.update(id="D1", name="Workplace rules", theory_source_ids=[article_id])
+            framework = dict.fromkeys(FRAMEWORK_CONTEXT, "Synthetic framework")
+            reading = dict.fromkeys(("question", "explanation", "finding", "conditions", "boundary",
+                                     "theoretical_relationship", "use"), "Synthetic abstract")
+            reading["claims"] = [{"kind": "source", "claim": "Rules may constrain time",
+                                  "locator": "Abstract", "reading": "abstract"}]
+            unit = {"claim": "Conditional account", "relation": "Qualifies the observed pattern",
+                    "new_understanding": "Workplace conditions", "role": "Directs comparison",
+                    "source_ids": [article_id]}
+            framework.update(core_question=question, core_readings={article_id: reading}, dimensions=[dimension],
+                             review_synthesis="Distinguish rules from competing time-budget explanations.",
+                             review_paths=[{"question": question, "explanation": "Compare rules",
+                                            "open_question": "What conditions matter?", "source_ids": [article_id],
+                                            "argument_units": [unit]}])
+            framework_path = work / "framework_input.json"
+            write(framework_path, framework)
+            theory = work / "synthetic_theory_review"
+            request = theory_review_request(work, framework)
+            write(theory / "request.json", request)
+            write(theory / "response.json", {"decision": "pass", "reason": "Synthetic evidence fixture"})
+            write(theory / "provider_receipt.json", {
+                "type": "external_agent", "status": "completed", "role": "theory_review",
+                "provider": "synthetic", "model": "offline-fixture", "invocation_id": "synthetic-theory",
+                "request_file": "request.json", "request_sha256": staged_topic.sha(theory / "request.json"),
+                "response_sha256": staged_topic.sha(theory / "response.json"),
+            })
+
+            def collect_fixture(executable, folder, prompt, schema, **kwargs):
+                previous = load(work / "qualitative/attempt_001/response.json")
+                write(folder / "response.json", previous)
+                (folder / "events.jsonl").write_text(
+                    _native_event(previous["materials"][0]["url"], "directed-1", "Synthetic directed search"),
+                    encoding="utf-8")
+                return 0
+
+            def materials_cli(*args):
+                with patch.object(sys, "argv", ["qual_materials.py", "--run", str(work), "--attempt", "attempt_001",
+                                               *map(str, args)]), redirect_stdout(StringIO()):
+                    qual_materials.main()
+
+            with patch.object(qual_materials, "cli_executable", return_value="unused"), patch.object(
+                    qual_materials, "invoke", side_effect=collect_fixture):
+                with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+                    materials_cli("--conversion", work / "conversion_input.json", "--framework", framework_path)
+                materials_cli("--conversion", work / "conversion_input.json", "--framework", framework_path,
+                              "--theory-review", theory)
+            directory = work / "qualitative_framework/attempt_001"
+            receipt = load(directory / "material_receipt.json")
+            finding_path = work / "synthetic_findings.json"
+            write(finding_path, [{"dimension_id": "D1", "status": "tentative", "conclusion": "Conditional rule",
+                                  "boundary": "Synthetic case", "unresolved": "Frequency unknown",
+                                  "alternatives": "Time budget", "evidence": [{
+                                      "material_id": receipt["materials"][0]["material_id"], "relation": "support",
+                                      "reason": "Recorded conditions"}]}])
+            materials_cli("--matrix", finding_path)
+            self.assertTrue((directory / "analysis_matrix.json").is_file())
+            self.assertEqual(binding(work, directory)["specific_question"], question)
+            import resume_writing
+            from writing_plan import CASE_FIELDS, FRAMEWORK_FIELDS
+
+            material_id = receipt["materials"][0]["material_id"]
+            sources = {
+                article_id: {"kind": "literature", "label": "Synthetic abstract", "locator": "Abstract"},
+                material_id: {"kind": "empirical", "label": "Synthetic account", "locator": "Paragraph 3"},
+                "T": {"kind": "theory", "label": "Synthetic classical source", "locator": "Theory record"},
+            }
+            chapters = []
+            for key, title, functions in (
+                    ("problem", "问题与分析框架", ["problem", "literature", "framework", "method"]),
+                    ("analysis", "经验比较", ["analysis"]), ("conclusion", "结论讨论", ["conclusion"])):
+                section = dict.fromkeys(("title", "task", "question", "prior_understanding", "argument",
+                                         "evidence_use", "bridge"), "Synthetic section task")
+                section.update(title="论证任务", source_ids=list(sources),
+                               paragraphs=["Explain the scope and compare the recorded evidence"])
+                chapter = {field: section[field] for field in
+                           ("task", "question", "prior_understanding", "argument", "evidence_use", "bridge")}
+                chapter.update(id=key, title=title, contribution="Answer the frozen question", functions=functions,
+                               dimension_ids=["D1"] if key == "analysis" else [], sections=[section])
+                chapters.append(chapter)
+            plan = {"answer_strategy": "Compare the observed boundaries with the conditional proposition",
+                    "sources": sources, "framework": dict.fromkeys(FRAMEWORK_FIELDS, "Synthetic framework"),
+                    "case": dict.fromkeys(CASE_FIELDS, "Synthetic cases"), "chapters": chapters}
+
+            def invoke_plan(command, *, input, cwd, stdout, **kwargs):
+                from types import SimpleNamespace
+                request = json.loads(input)
+                stage = cwd.parent.name
+                if stage == "initial_matrix_review":
+                    self.assertEqual(request["inputs"]["matrix"], load(directory / "analysis_matrix.json"))
+                    answer = {"decision": "pass", "reason": "Synthetic evidence suffices for this comparison"}
+                elif stage == "plan_0":
+                    self.assertEqual(request["inputs"]["theory_review"]["request"], theory_review_request(work, framework))
+                    answer = plan
+                else:
+                    self.assertEqual(stage, "plan_review_0")
+                    self.assertEqual(request["inputs"]["plan_input"]["core_readings"], framework["core_readings"])
+                    answer = {"decision": "pass", "reason": "Synthetic plan corresponds to the matrix"}
+                write(cwd / "response.json", answer)
+                for event in ({"type": "thread.started", "thread_id": f"synthetic-{stage}"},
+                              {"type": "turn.completed"}):
+                    stdout.write((json.dumps(event) + "\n").encode())
+                return SimpleNamespace(returncode=0)
+
+            with patch.object(resume_writing, "cli_executable", return_value="unused"), patch.object(
+                    resume_writing, "cli_environment", return_value={}), patch.object(
+                    resume_writing, "login_probe", return_value={"chatgpt": True}), patch.object(
+                    resume_writing.subprocess, "run", side_effect=invoke_plan):
+                status = resume_writing.resume(work, directory, work / "matrix_independent_review.json")
+            self.assertEqual(status["status"], "reviewed_plan")
+            write(work / "autonomous_writing_status.json", status)
+            v14_tools = ROOT / "07_三稿独立写作/v014_第14版/tools"
+            with patch.object(sys, "path", [str(v14_tools), *sys.path]):
+                import stage07
+                import qualitative07
+                import s08_inputs07
+
+            calls = []
+            marker = "（模拟材料一）"
+            reference = {"source_id": material_id, "marker": marker, "entry": "模拟材料一，公开叙述夹具。"}
+            sentence = f"模拟叙述显示，组织规则限制时间安排{marker}。"
+
+            def draft_provider(role, request, output):
+                calls.append(role)
+                if role == "review":
+                    self.assertIn("模拟离线样例", request["draft"]["manuscript"])
+                    answer = {"content_sha256": request["content_sha256"], "decision": "accepted",
+                              "assessment": "Synthetic review only", "issues": [],
+                              "checks": {key: {"status": "pass", "reason": "Synthetic review"}
+                                         for key in qualitative07.REVIEW_CHECKS}}
+                else:
+                    context = request["task"]
+                    if request.get("abstract_only"):
+                        heading = "摘要"
+                        text = f"# 模拟离线样例：通勤与时间边界\n\n## 摘要\n{sentence}\n关键词：规则；时间；组织；比较"
+                    else:
+                        chapter = request["chapter_only"]
+                        heading = f"{request['chapter_number']}、{chapter['section']}"
+                        text = f"## {heading}\n\n### 论证任务\n{sentence}"
+                    empirical = heading == "摘要" or bool(request["chapter_only"]["matrix_results"])
+                    claims = [{"claim_id": "P1", "section": heading, "text": sentence,
+                               "claim_type": "result" if empirical else "direct", "scope_limit": "模拟记录",
+                               "source_ids": [material_id], "dimension_id": "D1" if empirical else ""}]
+                    answer = {"pack_id": context["pack_id"], "authorship": "synthetic",
+                              "manuscript": text, "references": [reference], "claims": claims}
+                write(output / "response.json", answer)
+                write(output / "login_status.json", {"chatgpt": True})
+                (output / "prompt.txt").write_text(json.dumps(request, ensure_ascii=False), encoding="utf-8")
+                events = [{"type": "thread.started", "thread_id": f"synthetic-v14-{len(calls)}"},
+                          {"type": "turn.completed"}]
+                (output / "events.jsonl").write_text("\n".join(map(json.dumps, events)), encoding="utf-8")
+                return answer, qualitative07.native_receipt(output)
+
+            planned = stage07.plan({"s08_run": str(work), "analysis_attempt": "attempt_001"})
+            self.assertEqual(planned["status"], "ready", planned)
+            def interrupt_second_chapter(role, request, output):
+                if request.get("chapter_number") == 2:
+                    output.mkdir()
+                    (output / "failure.txt").write_text("Synthetic provider interruption", encoding="utf-8")
+                    raise RuntimeError("Synthetic provider interruption")
+                return draft_provider(role, request, output)
+
+            interrupted = stage07.execute(planned, context={"provider": interrupt_second_chapter})
+            self.assertEqual(interrupted["status"], "blocked", interrupted)
+            first_chapter = Path(interrupted["attempt_path"]) / "attempt_001/chapter_001/chapter_receipt.json"
+            saved_receipt = first_chapter.read_bytes()
+            result = stage07.execute(planned, context={"provider": draft_provider})
+            self.assertEqual(result["status"], "passed", result["feedback"])
+            self.assertEqual(result["attempt_path"], interrupted["attempt_path"])
+            self.assertEqual(first_chapter.read_bytes(), saved_receipt)
+            self.assertEqual(calls.count("draft"), len(chapters) + 1)
+            exported = stage07.export(Path(result["attempt_path"]))
+            self.assertFalse(exported["formal_eligible"])
+            self.assertEqual(exported["scope"], "formal_candidate")
+            self.assertIn("模拟离线样例", Path(exported["files"]["manuscript.md"]).read_text(encoding="utf-8"))
+            if destination := os.environ.get("SOCIOWEAVE_SYNTHETIC_REPORT_DIR"):
+                destination = Path(destination)
+                text = Path(exported["files"]["manuscript.md"]).read_text(encoding="utf-8")
+                destination.mkdir(parents=True, exist_ok=True)
+                (destination / "synthetic_formal_manuscript.md").write_text(text, encoding="utf-8")
+                state = load(work / "staged_topic.json")
+                write(destination / "synthetic_formal_trace.json", {
+                    "scope": "synthetic_offline", "run_id": work.name, "formal_eligible": False,
+                    "initial": load(work / "initial/language_tracks.json"),
+                    "supplemental": load(work / "supplemental/language_tracks.json"),
+                    "topic_invocations": [item["invocation_id"] for item in state["history"]],
+                    "s08_sha256": staged_topic.sha(work / "s08_topic.json"),
+                    "theory_invocation": "synthetic-theory",
+                    "collection_sha256": digest(receipt),
+                    "matrix_sha256": staged_topic.sha(directory / "analysis_matrix.json"),
+                    "plan_sha256": status["plan_sha256"], "plan_invocation": status["review"]["thread_id"],
+                    "chapter_recovery": {"interrupted_chapter": 2, "reused_chapter": 1},
+                    "writing_history": result["history"],
+                    "manuscript_sha256": staged_topic.sha(Path(exported["files"]["manuscript.md"])),
+                })
+
+
+
 
     def ready_for_review(self, *, external=False):
         self.cli("init", "--theme", "Commute", "--research-route", "B", "--review-policy", "light")

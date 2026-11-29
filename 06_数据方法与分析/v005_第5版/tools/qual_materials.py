@@ -169,7 +169,7 @@ def main():
         topic = load(args.dev_run / "staged_topic.json")
         if topic.get("literature_tracks"):
             literature = load(args.dev_run / "merged_literature.json")
-            validate_theory_basis(framework, literature, load(args.dev_run / "initial/theories.json"))
+            validate_theory_basis(framework, literature, load(args.dev_run / "initial/theories.json"), work=args.dev_run)
             if not args.theory_review:
                 parser.error("Directed collection requires --theory-review")
             from provider_receipts import external_receipt

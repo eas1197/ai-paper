@@ -581,8 +581,9 @@ def review(work, state, report):
             raise ValueError("Experimental light review is only due after supplemental search")
         if final:
             validate_light_report(report)
-        if report.get("invocation_id") == load(work / "explanation_exchange.json").get("research_actor"):
-            raise ValueError("Light review requires a separate invocation from the researcher")
+        exchange = load(work / "explanation_exchange.json")
+        if report.get("invocation_id") in {exchange.get("research_actor"), exchange.get("critical_actor")}:
+            raise ValueError("Light review requires a separate invocation from the researcher and challenger")
         if state["mode"] == "formal" and state["status"] == "preliminary_review" and report.get("outcome") == "pass":
             raise ValueError("Formal initial review must precede the design review")
     strict = not light or state["mode"] == "formal"
@@ -797,7 +798,9 @@ def evidence_hash(work, state, path, theory):
         evidence["event_comparison"] = comparison
     if state.get("research_route") == "B":
         research = load_research(work, state)
-        if not light:
+        if light and state["mode"] == "formal":
+            verify_critical(work, research["exchange"])
+        elif not light:
             verify_external_critical(work, research["exchange"])
         evidence["research_packet"] = research
     return digest(evidence)
@@ -820,7 +823,7 @@ def load_research(work, state):
 
 
 def verify_external_critical(work, exchange):
-    receipt = exchange["critical_receipt"]
+    receipt = exchange.get("critical_receipt", {})
     if "provider_receipt" not in receipt:
         return False
     file = contained(work, receipt["provider_receipt"])
@@ -832,6 +835,26 @@ def verify_external_critical(work, exchange):
             or load(response) != {k: v for k, v in exchange.items() if k != "critical_receipt"}):
         raise ValueError("Independent challenge does not match the exchange")
     return True
+
+
+def verify_critical(work, exchange):
+    if (not nonempty_text(exchange.get("critical_actor"))
+            or exchange["critical_actor"] == exchange.get("research_actor")
+            or not isinstance(exchange.get("critical_receipt"), dict)):
+        raise ValueError("Independent challenge requires a distinct completed invocation")
+    if not verify_external_critical(work, exchange):
+        receipt = exchange["critical_receipt"]
+        for kind in ("events", "response"):
+            file = (work / receipt[kind]).resolve()
+            if not file.is_relative_to(work.resolve()):
+                raise ValueError("Independent challenge files must belong to this run")
+            if hashlib.sha256(file.read_bytes()).hexdigest() != receipt[f"{kind}_sha256"]:
+                raise ValueError("Independent challenge receipt changed")
+        calls = [json.loads(line) for line in (work / receipt["events"]).read_text(
+            encoding="utf-8-sig").splitlines()]
+        if ([row["thread_id"] for row in calls if row["type"] == "thread.started"] != [exchange["critical_actor"]]
+                or not any(row["type"] == "turn.completed" for row in calls)):
+            raise ValueError("Independent challenge lacks a completed Codex invocation")
 
 
 def record_research(work, state, packet):
@@ -850,19 +873,8 @@ def record_research(work, state, packet):
             raise ValueError("Record the observation, expectation, explanation, alternatives and resulting question")
     else:
         validate_exchange(exchange)
-    if not light and not verify_external_critical(work, exchange):
-        receipt = exchange["critical_receipt"]
-        for kind in ("events", "response"):
-            file = (work / receipt[kind]).resolve()
-            if not file.is_relative_to(work.resolve()):
-                raise ValueError("Independent challenge files must belong to this run")
-            if hashlib.sha256(file.read_bytes()).hexdigest() != receipt[f"{kind}_sha256"]:
-                raise ValueError("Independent challenge receipt changed")
-        calls = [json.loads(line) for line in (work / receipt["events"]).read_text(
-            encoding="utf-8-sig").splitlines()]
-        if ([row["thread_id"] for row in calls if row["type"] == "thread.started"] != [exchange["critical_actor"]]
-                or not any(row["type"] == "turn.completed" for row in calls)):
-            raise ValueError("Independent challenge lacks a completed Codex invocation")
+    if not light or state["mode"] == "formal":
+        verify_critical(work, exchange)
     if not isinstance(exchange.get("search_focus"), str) or not exchange["search_focus"].strip():
         raise ValueError("State the literature search focus")
     if not light:
@@ -893,7 +905,9 @@ def prepare(work, state):
             return {"status": status, "theme": state["theme"], "research_route": "B", "review_policy": "light",
                     "source_instruction": PUBLIC_EVENT_SOURCES,
                     "instruction": "比较真实事件，在 exchange 写明预期、解释、反例、竞争解释和查证方向。"
-                                   "提交 reality、event_packet、exchange 和 issue_plan。",
+                                   "提交 reality、event_packet、exchange 和 issue_plan。"
+                                   + ("正式候选在 exchange 提交独立反诘的 critical_actor 与 critical_receipt。"
+                                      if state["mode"] == "formal" else ""),
                     "workload": run_mode.research_run(work)["workload"]}
         return {"status": status, "theme": state["theme"], "research_route": "B",
                 "requirements": TASKS, "source_instruction": PUBLIC_EVENT_SOURCES,
