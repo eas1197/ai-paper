@@ -230,8 +230,10 @@ def native_provider(role, request, folder):
         '独立审稿。逐项核对源证据、理论增量、竞争解释、论证和语言；不得为通过而放宽标准。'
         '须逐项核验以下八项实质审查问题并在 checks（含 progression_and_coherence、narrative_integrity、chapter_swap_test）给出实质理由：'
         + ' '.join(SUBSTANTIVE_REVIEW_QUESTIONS)
-        + ' 对照完整方案核查分节任务、段落论证功能、章与维度对应。并列比较可交换，须交代共同尺度与综合。文献仅罗列、案例切碎或防御式论证须退修；'
-        '仅全部实质检查通过时 accepted；否则 revise（给出具体定位和动作）或 rejected。'
+        + ' 对照完整方案核查分节任务、段落论证功能、章与维度对应。并列比较可交换，须交代共同尺度与综合。'
+        ' 核对事件身份、叙事完整性、关键行动及转折所依赖的材料 ID，指出拼接事件、孤立引文、复印同一事件及未明示的事实缺口。'
+        ' 对章节预告、作者罗列、大词代替机制、防御式论证和重复结论，定位具体章、节及原句，解释问题并给出可执行修改。'
+        '仅全部实质检查通过时 accepted；否则 revise（给出具体定位和动作，location 保留稿件二级标题全称）或 rejected。'
         if role == 'review' else
         '依据冻结材料和原语言规则撰写完整定性论文；严格落实七项写作原则：'
         '1.全文与段落层层递进而非章节拼接；2.文献综述按解释路径递进，每篇文献承担明确论证功能且原则上置于最关键位置只出现一次；'
@@ -248,6 +250,13 @@ def native_provider(role, request, folder):
         instruction = (
             "只起草 chapter_only 指定的正文一章，使用 chapter_number 编号及经审分节。"
             "沿用前章已成立认识和引注台账，提供本章逐条主张、引用定位及章节正文。"
+            "按已审章节 functions 和分节段落任务落实下列规则。问题提出从真实现象引出问题和价值，"
+            "不预告章节或提前宣告发现。综述以学术命题起句，普通作者用括号引注，经典观点可直接讨论，"
+            "每次重复引文须有新增用途。理论框架具体说明命题、情境、成立条件和中间推演。"
+            "经验分析保留事实与推断之别，按材料交代处境、行动、互动、转折与结果，缺失如实记录，"
+            "不得拼接多人的经历。允许同一事件承担不同章节用途，保留事件身份且不重复计数。"
+            "用反例限制解释，避免防御式自我反驳。结论先回答核心问题，再分段解释实际发现并与文献对话。"
+            "应用 task.language_texts 及 task.writing_requirements。"
             "避免复述前章论证。按同一 JSON 稿件合同返回，并绑定 task.pack_id。"
         )
     elif request.get("abstract_only"):
@@ -339,6 +348,24 @@ def assemble_chapters(task, abstract, chapters):
                 references=list(references.values()), claims=claims)
 
 
+def revision_delta(previous, draft, requirements):
+    """Bind full-draft revisions to their approved locations and record the actual changes."""
+    def fragments(text):
+        parts = re.split(r"^## (.+)\n", text, flags=re.MULTILINE)
+        return {"标题": parts[0], **dict(zip(parts[1::2], parts[2::2]))}
+
+    old = fragments(previous["manuscript"])
+    new = fragments(draft["manuscript"])
+    changed = sorted(key for key in old.keys() | new.keys() if old.get(key) != new.get(key))
+    issues = requirements.get("independent_review")
+    if issues:
+        allowed = {heading for heading in old if any(heading in item["location"] for item in issues)}
+        if not allowed or set(changed) - allowed:
+            raise ValueError("Revision changed prose outside the sections identified by independent review")
+    return {"sections": changed, "before_sha256": value_hash(previous), "after_sha256": value_hash(draft),
+            "requirements": requirements}
+
+
 def run_loop(task, work, provider=native_provider, context=None):
     """One initial draft plus at most two corrections; never accept on machine checks alone."""
     work = Path(work)
@@ -377,6 +404,8 @@ def run_loop(task, work, provider=native_provider, context=None):
             if chapter_drafts:
                 draft = assemble_chapters(task, draft, [chapter['draft'] for chapter in chapter_drafts])
                 write(folder / 'assembled_draft.json', draft)
+            if previous is not None and task.get("reviewed_writing_plan", {}).get("plan_contract") == "progressive_v2":
+                write(folder / "revision_delta.json", revision_delta(previous, draft, feedback))
             intake = receive(task, draft)
             if previous is not None and draft['manuscript'] == previous['manuscript']:
                 intake['errors'].append('返修稿未实际修改正文')
@@ -480,8 +509,19 @@ def validate_delivery(work):
     if intake != load(folder / 'intake.json') or draft['manuscript'] != (folder / 'manuscript.md').read_text(encoding='utf-8'):
         raise ValueError('最终稿件与技术门禁记录不一致')
     prior = set(task.get('prior_invocations', [])) | {task.get('matrix_review', {}).get('invocation_id')}
+    previous_draft = None
+    previous_feedback = None
     for row in report['history']:
         attempt = work / f"attempt_{row['attempt']:03d}"
+        if progressive:
+            current_draft = load(attempt / ('assembled_draft.json' if attempt == first else 'author/response.json'))
+            if previous_draft is not None and load(attempt / "revision_delta.json") != revision_delta(
+                    previous_draft, current_draft, previous_feedback):
+                raise ValueError("Revision differs from the authorized text changes")
+            previous_draft = current_draft
+            previous_intake = load(attempt / "intake.json")
+            previous_feedback = ({"machine_errors": previous_intake["errors"]} if previous_intake["errors"] else
+                                 {"independent_review": load(attempt / "quality_review.json")["issues"]})
         for index, ident in enumerate(row.get("chapter_invocations", []), 1):
             if (ident in prior or invocation_receipt(attempt / f"chapter_{index:03d}", "draft")["invocation_id"]
                     != ident):

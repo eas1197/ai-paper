@@ -43,6 +43,9 @@ def frozen_source(directory):
         run, state, literature, inside(run, names[3])))
     if freeze["mode"] == "formal" and state.get("literature_tracks"):
         staged_topic.run_mode.research_run(run)
+        if state.get("review_policy") == "light":
+            locks.extend(file_lock(path) for report in state["history"]
+                         for path in staged_topic.verified_topic_review_files(run, report))
     if method["path"] != "quantitative":
         decision = final["method_assessment"]["paths"][method["path"]]
         verify_material_review(run, method["path"], decision, freeze["question"])
@@ -104,7 +107,7 @@ def reviewed_plan(run, status_file, locks):
             or packet["question_binding"] != contract or review["question_binding"] != contract
             or load(matrix)["question_binding"] != contract):
         raise ValueError("3.x writing plan, matrix or independent review changed")
-    area = inside(run, "autonomous_writing")
+    area = plan.parent.parent
     candidates = [item for item in area.glob("plan_review_*/attempt_*/validated.json") if load(item) == record]
     if len(candidates) != 1:
         raise ValueError("3.x writing plan lacks a unique independent review receipt")
@@ -156,7 +159,9 @@ def reviewed_plan(run, status_file, locks):
             raise ValueError("Independent plan review differs from the approved theory or source records")
         from provider_receipts import external_receipt
         lineage = artifact_lineage(run, matrix.parent)
-        theory_dir = inside(run, lineage[-1]["receipt_path"]).parent / "theory_review"
+        theory_dir = next(inside(run, entry["receipt_path"]).parent / "theory_review"
+                          for entry in lineage
+                          if (inside(run, entry["receipt_path"]).parent / "theory_review").is_dir())
         theory_record, theory_request, theory_response = external_receipt(theory_dir, "theory_review")
         if request["inputs"].get("theory_review") != {
                 "receipt": theory_record, "request": load(theory_request), "response": load(theory_response)}:
@@ -263,7 +268,7 @@ def qualitative(source, attempt):
         task["reviewed_writing_plan"] = plan
         if plan.get("plan_contract") in {"progressive", "progressive_v2"}:
             task["sections"] = [
-                {"section": chapter["title"], "task": chapter["task"],
+                {**chapter, "section": chapter["title"],
                  "dimension_ids": chapter.get("dimension_ids", []),
                  "subsections": chapter["sections"],
                  "matrix_results": bool(chapter.get("dimension_ids")) or chapter["id"] == "conclusion"}

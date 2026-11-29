@@ -39,11 +39,11 @@
     "synthetic-design",
     "synthetic-final"
   ],
-  "s08_sha256": "368a5065a8b5cb7eab4a26e34fb7162420fc420776cbe2b6ff4d9d32af40f6d7",
+  "s08_sha256": "e70526f3a617f2b7c8f36e5a6740130aafe52de1b11fff1f76b27d5ea8b6306e",
   "theory_invocation": "synthetic-theory",
-  "collection_sha256": "8c114fc67d40c645dbc1c542fabec0ef0184edace70375761d132cba35947cc1",
-  "matrix_sha256": "b059fafcbdbbc4aa4fd98809aea8f422d554394ee1cf3dd49c43849e5f95bcb0",
-  "plan_sha256": "4accdb3b3a6e26cbee6b988b6588a16d4e7dd0c45896cf923742058781edf055",
+  "collection_sha256": "da2f2dd01789a5d1f1f7df253878a3ab7d845a0636846fc2fcfd937c9e3b6f98",
+  "matrix_sha256": "c138cfb6b85b88db1825c80e630ef929727014bf8ac35f1be5e2071f9f37d252",
+  "plan_sha256": "fd08c7313537c6882f2ebcaec49f76e6d25e62e1749b8c38826396aa31b5eb66",
   "plan_invocation": "synthetic-plan_review_0",
   "chapter_recovery": {
     "interrupted_chapter": 2,
@@ -59,9 +59,17 @@
         "synthetic-v14-2",
         "synthetic-v14-3"
       ],
-      "review": "accepted",
+      "review": "revise",
       "review_invocation": "synthetic-v14-5"
+    },
+    {
+      "attempt": 2,
+      "intake": "needs_review",
+      "author_invocation": "synthetic-v14-6",
+      "chapter_invocations": [],
+      "review": "accepted",
+      "review_invocation": "synthetic-v14-7"
     }
   ],
-  "manuscript_sha256": "2bcd2be19d4caa5a8092c55dbd56fb7cc6ad3c9494f0b72c54bb84f7ed8f403a"
+  "manuscript_sha256": "b9447fe4d6a0dd73c93e249f255b50d2d14072f519096bbc6b727bc5dcb04cb2"
 }

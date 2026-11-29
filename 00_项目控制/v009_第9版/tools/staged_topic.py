@@ -571,6 +571,24 @@ def verify_review_materials(work, report, *, light):
             verify_light_material(work, path, decision)
 
 
+def verified_topic_review_files(work, report, expected_request=None):
+    reference = report.get("provider_receipt")
+    if not isinstance(reference, dict) or not nonempty_text(reference.get("path")):
+        raise ValueError("Formal topic review requires its independent provider receipt")
+    receipt = contained(work, reference["path"])
+    if receipt.name != "provider_receipt.json" or sha(receipt) != reference.get("sha256"):
+        raise ValueError("Formal topic review receipt changed")
+    invocation, request, response = external_receipt(receipt.parent, "topic_review")
+    task = load(request)
+    if (request.name != "request.json" or task.get("evidence_sha256") != report.get("evidence_sha256")
+            or expected_request is not None and digest(task) != digest(expected_request)
+            or invocation["invocation_id"] != report.get("invocation_id")
+            or invocation["model"] != report.get("model")
+            or load(response) != {key: value for key, value in report.items() if key != "provider_receipt"}):
+        raise ValueError("Formal topic review request, report or invocation changed")
+    return receipt, request, response
+
+
 def review(work, state, report):
     if state["status"] not in {"preliminary_review", "design_review", "final_review", "materials_pending", *ACADEMIC.values()}:
         raise ValueError("No academic review is due")
@@ -587,6 +605,8 @@ def review(work, state, report):
         if state["mode"] == "formal" and state["status"] == "preliminary_review" and report.get("outcome") == "pass":
             raise ValueError("Formal initial review must precede the design review")
     strict = not light or state["mode"] == "formal"
+    if light and state["mode"] == "formal":
+        verified_topic_review_files(work, report, prepare(work, state))
     source = work / ("merged_literature.json" if final else "initial/literature_matrix.json")
     theory = work / "initial/theories.json"
     if ((strict and (report.get("model") != "gpt-6.2-sol" or not report.get("reason")))
@@ -669,6 +689,9 @@ def freeze(work, state):
     if (light or state.get("method_paths")) and method != select_method(final.get("method_assessment"), "pass"):
         raise ValueError("Reviewed design and method handoff do not match")
     if light:
+        if state["mode"] == "formal":
+            for report in state["history"]:
+                verified_topic_review_files(work, report)
         verify_review_materials(work, final, light=True)
     elif state.get("qual_search_receipts") and method["path"] != "quantitative":
         path = method["path"]

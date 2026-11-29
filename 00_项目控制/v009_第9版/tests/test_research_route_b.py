@@ -300,7 +300,16 @@ class LightReviewTest(unittest.TestCase):
 
         def review(report):
             path = self.base / "formal_review.json"
-            write(path, report)
+            folder = version / "runs_candidate/synthetic_formal" / report["invocation_id"]
+            write(folder / "request.json", cli("prepare"))
+            write(folder / "response.json", report)
+            provider = folder / "provider_receipt.json"
+            write(provider, {"type": "external_agent", "status": "completed", "role": "topic_review",
+                             "provider": "synthetic", "model": report["model"], "invocation_id": report["invocation_id"],
+                             "request_file": "request.json", "request_sha256": staged_topic.sha(folder / "request.json"),
+                             "response_sha256": staged_topic.sha(folder / "response.json")})
+            write(path, dict(report, provider_receipt={"path": f"{folder.name}/{provider.name}",
+                                                      "sha256": staged_topic.sha(provider)}))
             return cli("review", "--report", path)
 
         def strict_report(task, report, ident, outcome):
@@ -389,8 +398,8 @@ class LightReviewTest(unittest.TestCase):
                     encoding="utf-8")
                 return 0
 
-            def materials_cli(*args):
-                with patch.object(sys, "argv", ["qual_materials.py", "--run", str(work), "--attempt", "attempt_001",
+            def materials_cli(*args, attempt="attempt_001"):
+                with patch.object(sys, "argv", ["qual_materials.py", "--run", str(work), "--attempt", attempt,
                                                *map(str, args)]), redirect_stdout(StringIO()):
                     qual_materials.main()
 
@@ -411,6 +420,27 @@ class LightReviewTest(unittest.TestCase):
             materials_cli("--matrix", finding_path)
             self.assertTrue((directory / "analysis_matrix.json").is_file())
             self.assertEqual(binding(work, directory)["specific_question"], question)
+            original_binding = binding(work, directory)
+            framework = dict(framework, dimensions=[dict(dimension, proposition="Synthetic revised condition")])
+            write(framework_path, framework)
+            with patch.object(qual_materials, "cli_executable", return_value="unused"), patch.object(
+                    qual_materials, "invoke", side_effect=collect_fixture):
+                revision_args = ("--conversion", work / "conversion_input.json", "--framework", framework_path,
+                                 "--theory-review", theory, "--revises-attempt", "attempt_001")
+                with self.assertRaisesRegex(ValueError, "Theory review must independently bind"):
+                    materials_cli(*revision_args, attempt="attempt_002")
+                write(theory / "request.json", theory_review_request(work, framework))
+                record = load(theory / "provider_receipt.json")
+                record.update(invocation_id="synthetic-theory-revised",
+                              request_sha256=staged_topic.sha(theory / "request.json"))
+                write(theory / "provider_receipt.json", record)
+                materials_cli(*revision_args, attempt="attempt_002")
+            directory = work / "qualitative_framework/attempt_002"
+            receipt = load(directory / "material_receipt.json")
+            self.assertEqual(receipt["revises_attempt"], "attempt_001")
+            materials_cli("--matrix", finding_path, attempt="attempt_002")
+            self.assertNotEqual(binding(work, directory)["framework_sha256"], original_binding["framework_sha256"])
+            self.assertEqual(load(directory / "analysis_matrix.json")["framework_sha256"], digest(framework))
             import resume_writing
             from writing_plan import CASE_FIELDS, FRAMEWORK_FIELDS
 
@@ -418,7 +448,8 @@ class LightReviewTest(unittest.TestCase):
             sources = {
                 article_id: {"kind": "literature", "label": "Synthetic abstract", "locator": "Abstract"},
                 material_id: {"kind": "empirical", "label": "Synthetic account", "locator": "Paragraph 3"},
-                "T": {"kind": "theory", "label": "Synthetic classical source", "locator": "Theory record"},
+                "T_" + digest(load(work / "initial/theories.json")[0])[:20]:
+                    {"kind": "theory", "label": "Synthetic classical source", "locator": "Theory record"},
             }
             chapters = []
             for key, title, functions in (
@@ -463,6 +494,7 @@ class LightReviewTest(unittest.TestCase):
                     resume_writing.subprocess, "run", side_effect=invoke_plan):
                 status = resume_writing.resume(work, directory, work / "matrix_independent_review.json")
             self.assertEqual(status["status"], "reviewed_plan")
+            self.assertEqual(status["revisions"], 1)
             write(work / "autonomous_writing_status.json", status)
             v14_tools = ROOT / "07_三稿独立写作/v014_第14版/tools"
             with patch.object(sys, "path", [str(v14_tools), *sys.path]):
@@ -479,10 +511,19 @@ class LightReviewTest(unittest.TestCase):
                 calls.append(role)
                 if role == "review":
                     self.assertIn("模拟离线样例", request["draft"]["manuscript"])
-                    answer = {"content_sha256": request["content_sha256"], "decision": "accepted",
-                              "assessment": "Synthetic review only", "issues": [],
+                    first_review = calls.count("review") == 1
+                    answer = {"content_sha256": request["content_sha256"],
+                              "decision": "revise" if first_review else "accepted",
+                              "assessment": "Synthetic review only",
+                              "issues": [{"location": "2、经验比较 / 论证任务", "reason": "Clarify case limits",
+                                          "action": "Add one sentence about case scope"}] if first_review else [],
                               "checks": {key: {"status": "pass", "reason": "Synthetic review"}
                                          for key in qualitative07.REVIEW_CHECKS}}
+                elif request.get("previous_draft"):
+                    self.assertIn("independent_review", request["revision_requirements"])
+                    previous = request["previous_draft"]
+                    answer = dict(previous, manuscript=previous["manuscript"].replace(
+                        "\n## 3、结论讨论", "\n该模拟案例只用于核验程序衔接。\n\n## 3、结论讨论"))
                 else:
                     context = request["task"]
                     if request.get("abstract_only"):
@@ -506,7 +547,7 @@ class LightReviewTest(unittest.TestCase):
                 (output / "events.jsonl").write_text("\n".join(map(json.dumps, events)), encoding="utf-8")
                 return answer, qualitative07.native_receipt(output)
 
-            planned = stage07.plan({"s08_run": str(work), "analysis_attempt": "attempt_001"})
+            planned = stage07.plan({"s08_run": str(work), "analysis_attempt": "attempt_002"})
             self.assertEqual(planned["status"], "ready", planned)
             def interrupt_second_chapter(role, request, output):
                 if request.get("chapter_number") == 2:
@@ -523,7 +564,8 @@ class LightReviewTest(unittest.TestCase):
             self.assertEqual(result["status"], "passed", result["feedback"])
             self.assertEqual(result["attempt_path"], interrupted["attempt_path"])
             self.assertEqual(first_chapter.read_bytes(), saved_receipt)
-            self.assertEqual(calls.count("draft"), len(chapters) + 1)
+            self.assertEqual(calls.count("draft"), len(chapters) + 2)
+            self.assertEqual([item["review"] for item in result["history"]], ["revise", "accepted"])
             exported = stage07.export(Path(result["attempt_path"]))
             self.assertFalse(exported["formal_eligible"])
             self.assertEqual(exported["scope"], "formal_candidate")
@@ -540,7 +582,7 @@ class LightReviewTest(unittest.TestCase):
                     "supplemental": load(work / "supplemental/language_tracks.json"),
                     "topic_invocations": [item["invocation_id"] for item in state["history"]],
                     "s08_sha256": staged_topic.sha(work / "s08_topic.json"),
-                    "theory_invocation": "synthetic-theory",
+                    "theory_invocation": "synthetic-theory-revised",
                     "collection_sha256": digest(receipt),
                     "matrix_sha256": staged_topic.sha(directory / "analysis_matrix.json"),
                     "plan_sha256": status["plan_sha256"], "plan_invocation": status["review"]["thread_id"],

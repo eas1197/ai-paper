@@ -49,10 +49,12 @@ def artifact_lineage(work, directory):
             "acquisition_events_sha256": file_hash(directory / "events.jsonl"),
             "acquisition_response_sha256": file_hash(directory / "response.json"),
             "parent_receipt_sha256": receipt.get("parent_receipt_sha256"),
+            "revises_attempt": receipt.get("revises_attempt"),
         })
-        if not receipt.get("parent_attempt"):
+        predecessor = receipt.get("parent_attempt") or receipt.get("revises_attempt")
+        if not predecessor:
             return history
-        directory = directory.parent / receipt["parent_attempt"]
+        directory = directory.parent / predecessor
 
 
 def binding(work, directory):
@@ -94,6 +96,17 @@ def binding(work, directory):
                 or set(active) != {row["material_id"] for row in receipt["materials"]}
                 or len(active) != len(receipt["materials"])):
             raise ValueError("Amended receipt does not preserve unmodified evidence")
+    if receipt.get("revises_attempt"):
+        previous = (directory.parent / receipt["revises_attempt"]).resolve()
+        if (receipt.get("parent_attempt") or previous.parent != directory.parent or previous.name >= directory.name
+                or file_hash(previous / "material_receipt.json") != receipt["revises_receipt_sha256"]
+                or file_hash(previous / "analysis_matrix.json") != receipt["revision_source_matrix_sha256"]
+                or theory_content(load(previous / "framework.json")) == theory_content(framework)):
+            raise ValueError("Theory revision does not bind its source collection and matrix")
+        binding(work, previous)
+        if state.get("literature_tracks") and review_record["invocation_id"] == load(
+                previous / "theory_review/provider_receipt.json")["invocation_id"]:
+            raise ValueError("A revised theory needs a new independent review invocation")
     method = frozen["research_method"]
     reviewed = state["history"][-1]
     from staged_topic import evidence_hash

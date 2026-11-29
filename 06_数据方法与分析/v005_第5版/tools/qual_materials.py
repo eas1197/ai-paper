@@ -110,12 +110,14 @@ def main():
     operation.add_argument("--matrix", type=Path)
     parser.add_argument("--framework", type=Path)
     parser.add_argument("--theory-review", type=Path)
+    parser.add_argument("--revises-attempt", help="Prior directed attempt superseded after new theory review")
     parser.add_argument("--event-focus", action="store_true")
     parser.add_argument("--preliminary-attempt", default="attempt_001")
     parser.add_argument("--framework-revision", type=Path,
                         help="Build a revised matrix from existing material; supply framework and reason")
     args = parser.parse_args()
-    if (args.framework and not args.conversion) or (args.framework_revision and not args.matrix):
+    if ((args.framework and not args.conversion) or (args.framework_revision and not args.matrix)
+            or (args.revises_attempt and (not args.framework or not args.theory_review))):
         parser.error("Framework collection requires --conversion; revision requires --matrix")
     manifest = research_run(args.dev_run)
     if not all(re.fullmatch(r"attempt_[0-9]{3}", value)
@@ -164,6 +166,23 @@ def main():
     packet = load(args.conversion)
     validate_conversion(packet)
     framework = load(args.framework) if args.framework else None
+    revision_link = {}
+    if args.revises_attempt:
+        from question_binding import artifact_lineage, binding, theory_content
+        if not re.fullmatch(r"attempt_[0-9]{3}", args.revises_attempt) or args.revises_attempt >= args.attempt:
+            raise ValueError("Theory revision requires an earlier numbered collection attempt")
+        previous = area / args.revises_attempt
+        prior = binding(args.dev_run, previous)
+        prior_framework = load(previous / "framework.json")
+        if (prior["core_question"] != framework["core_question"] or theory_content(prior_framework) == theory_content(framework)
+                or not (previous / "analysis_matrix.json").is_file()):
+            raise ValueError("A theory revision needs a substantive change and its earlier matrix")
+        lineage = artifact_lineage(args.dev_run, previous)
+        revisions = sum(entry.get("revises_attempt") is not None for entry in lineage)
+        if revisions >= min(2, manifest["workload"]["07"]["revisions"]):
+            raise ValueError("Shared academic revision budget exhausted")
+        revision_link = {"revises_attempt": previous.name, "revises_receipt_sha256": sha(previous / "material_receipt.json"),
+                         "revision_source_matrix_sha256": sha(previous / "analysis_matrix.json")}
     if framework:
         validate_framework(framework)
         topic = load(args.dev_run / "staged_topic.json")
@@ -176,7 +195,9 @@ def main():
             from question_binding import theory_review_request
             record, request, response = external_receipt(args.theory_review, "theory_review")
             judgment = load(response)
-            if (load(request) != theory_review_request(args.dev_run, framework)
+            prior_theory = (load(previous / "theory_review/provider_receipt.json")["invocation_id"]
+                            if revision_link else None)
+            if (record["invocation_id"] == prior_theory or load(request) != theory_review_request(args.dev_run, framework)
                     or judgment.get("decision") != "pass" or not str(judgment.get("reason", "")).strip()
                     or record["invocation_id"] in {item["invocation_id"] for item in topic["history"]}):
                 raise ValueError("Theory review must independently bind the framework and literature")
@@ -259,6 +280,7 @@ def main():
     if framework:
         result.update(phase="framework_collection", framework_sha256=digest(framework),
                       preliminary_sha256=digest(initial))
+    result.update(revision_link)
     write(folder / "material_receipt.json", result)
     print(len(result["materials"]))
 

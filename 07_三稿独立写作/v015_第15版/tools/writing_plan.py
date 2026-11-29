@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "00_项目控制/v007_第7版/tools"))
 from run_mode import digest, load, research_run, write, writing_policy
 sys.path.insert(0, str(ROOT / "00_项目控制/v009_第9版/tools"))
-from question_binding import binding
+from question_binding import binding, evidence_digest
 
 QUALITATIVE = {"secondary_interviews", "online_qualitative"}
 QUALITATIVE_FIXED = {
@@ -284,6 +284,20 @@ def produce(work, packet, manifest, *, output=None):
         literature = {row["article_id"] for row in load(work / "merged_literature.json")["rows"]}
         if not set(packet["core_readings"]) <= literature:
             raise ValueError("Core reading notes must bind verified literature IDs")
+        if packet["plan_contract"] == "progressive_v2":
+            theories = load(work / "initial/theories.json")
+            theory_ids = {row.get("theory_id") or row.get("id") or ("T_" + evidence_digest(row)[:20])
+                          for row in theories}
+            known = {"literature": literature, "theory": theory_ids | literature, "empirical": known_materials}
+            if any(key not in known.get(source.get("kind"), set()) for key, source in packet["sources"].items()):
+                raise ValueError("Every plan source must be present in the frozen literature, theory or material records")
+            for chapter in packet["chapters"]:
+                for section in chapter["sections"]:
+                    paragraphs = section.get("paragraphs")
+                    if (not isinstance(paragraphs, list) or not paragraphs
+                            or any(not isinstance(item, str) or not item.strip() for item in paragraphs)
+                            or len(set(paragraphs)) != len(paragraphs)):
+                        raise ValueError("Every section requires distinct paragraph-level writing tasks")
     text = render(packet)
     mode = writing_policy(manifest)["deliverable"]
     output = output or work / "writing"
