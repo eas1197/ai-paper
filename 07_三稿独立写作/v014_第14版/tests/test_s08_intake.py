@@ -136,9 +136,22 @@ class S08IntakeTest(unittest.TestCase):
                 task = load(stage07.prepare(planned)["writing_task"])
             self.assertEqual(task["reviewed_writing_plan"], packet)
             self.assertEqual(task["writing_budget"]["revisions"], 0)
-            plan.write_text("Changed after review.", encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "writing plan"):
-                stage07.plan(inputs)
+            native_request = native / "request.json"
+            originals = {path: path.read_bytes() for path in
+                         (draft / "plan_input.json", plan, reviewed_matrix, native_request)}
+            changes = (
+                (draft / "plan_input.json", lambda path: write(path, dict(packet, chapters=[]))),
+                (plan, lambda path: path.write_text("Changed after review.", encoding="utf-8")),
+                (reviewed_matrix, lambda path: write(path, dict(load(path), changed=True))),
+                (native_request, lambda path: write(path, dict(load(path), model="different-model"))),
+            )
+            for path, change in changes:
+                with self.subTest(tampered=path.name):
+                    change(path)
+                    with self.assertRaisesRegex(ValueError, "writing plan|plan review"):
+                        stage07.plan(inputs)
+                    path.write_bytes(originals[path])
+            self.assertEqual(stage07.plan(inputs)["status"], "ready")
             status.unlink()
             state.pop("topic_reasoning_required")
             write(run / "staged_topic.json", state)

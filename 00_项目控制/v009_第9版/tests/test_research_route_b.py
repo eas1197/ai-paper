@@ -158,26 +158,49 @@ def _native_literature(offset, journal="社会学研究", count=5):
     return invoke
 
 
-def _material_report(work, task):
+def _material_report(work, task, *, run_entry=False):
     question = task["question"]
     directory = work / "qualitative/attempt_001"
     material = {"url": "https://example.org/interview", "path": "online_qualitative",
                 "kind": "actor_statement", "locator": "paragraph 3", "access": "public",
                 "date": "2024", "subject": "worker", "context": "urban workplace",
                 "relation": "dispatch", "limits": "single account"}
-    write(directory / "conversion.json", {"new_question": question})
-    write(directory / "response.json", {"materials": [material], "search_notes": [], "gaps": []})
-    raw_event = directory / "events.jsonl"
-    raw_event.write_text(_native_event(material["url"], "web_1", "First-person statement"), encoding="utf-8")
-    material_id = digest(material)[:16]
     receipt = directory / "material_receipt.json"
-    write(receipt, {"run_id": work.name, "status": "pending_independent_review", "tool_events": 1,
-                    "conversion_sha256": digest(load(directory / "conversion.json")),
-                    "events_sha256": staged_topic.sha(raw_event),
-                    "response_sha256": staged_topic.sha(directory / "response.json"),
-                    "materials": [dict(material, event_id="web_1", material_id=material_id)],
-                    "excluded": [], "notes": [], "gaps": [],
-                    "formal_eligible": False, "material_kind": "qualitative_empirical"})
+    material_id = digest(material)[:16]
+    if run_entry:
+        import qual_materials
+
+        def collect_fixture(executable, folder, prompt, schema, **kwargs):
+            write(folder / "response.json", {"materials": [material], "search_notes": [], "gaps": []})
+            (folder / "events.jsonl").write_text(
+                _native_event(material["url"], "web_1", "Synthetic public statement"), encoding="utf-8")
+            return 0
+
+        conversion = work / "conversion_input.json"
+        write(conversion, {"core_question": question, "prior_question": "How is time allocated?",
+                           "new_question": question, "theoretical_concern": "Time autonomy",
+                           "reason_for_conversion": "Compare contrasting accounts", "framework": "Workplace rules",
+                           "literature": "Synthetic abstracts", "context": "Public workplace accounts"})
+        argv = ["qual_materials.py", "--run", str(work), "--attempt", directory.name,
+                "--conversion", str(conversion)]
+        with patch.object(sys, "argv", argv), patch.object(qual_materials, "cli_executable", return_value="unused"), patch.object(
+                qual_materials, "invoke", side_effect=collect_fixture), redirect_stdout(StringIO()):
+            qual_materials.main()
+        material_id = load(receipt)["materials"][0]["material_id"]
+    else:
+        write(directory / "conversion.json", {"new_question": question})
+        write(directory / "response.json", {"materials": [material], "search_notes": [], "gaps": []})
+        raw_event = directory / "events.jsonl"
+        raw_event.write_text(_native_event(material["url"], "web_1", "First-person statement"), encoding="utf-8")
+        material_id = digest(material)[:16]
+        receipt = directory / "material_receipt.json"
+        write(receipt, {"run_id": work.name, "status": "pending_independent_review", "tool_events": 1,
+                        "conversion_sha256": digest(load(directory / "conversion.json")),
+                        "events_sha256": staged_topic.sha(raw_event),
+                        "response_sha256": staged_topic.sha(directory / "response.json"),
+                        "materials": [dict(material, event_id="web_1", material_id=material_id)],
+                        "excluded": [], "notes": [], "gaps": [],
+                        "formal_eligible": False, "material_kind": "qualitative_empirical"})
     paths = {name: {"status": "not_applicable", "reason": "Outside this design"} for name in staged_topic.PATHS}
     paths["online_qualitative"] = {"status": "ready", "reason": "Located public account", "access": "verified",
                                    "search_attempt": directory.name, "receipt_sha256": staged_topic.sha(receipt),
@@ -260,6 +283,68 @@ class LightReviewTest(unittest.TestCase):
         self.assertEqual((result["count"], result["status"]), (40, "final_review"))
         self.assertTrue(staged_topic.evidence_hash(work, state, work / "merged_literature.json",
                                                   work / "initial/theories.json"))
+
+    def test_formal_light_routes_from_initial_review_through_design_and_s08(self):
+        version = self.base / "v009_第9版"
+        version.mkdir()
+        real_version = staged_topic.VERSION
+        for name in ("sociology_review.md", "search_prompt.txt"):
+            (version / name).write_bytes((real_version / name).read_bytes())
+
+        def cli(command, *args):
+            with patch.object(sys, "argv", ["staged_topic.py", command, "synthetic_formal",
+                                           "--mode", "formal", *map(str, args)]), redirect_stdout(StringIO()) as out:
+                staged_topic.main()
+            return json.loads(out.getvalue()) if command != "init" else None
+
+        def review(report):
+            path = self.base / "formal_review.json"
+            write(path, report)
+            return cli("review", "--report", path)
+
+        def strict_report(task, report, ident, outcome):
+            assessment = {key: {"judgment": "pass", "reason": "Synthetic stage evidence"}
+                          for key in ("value", "increment", "theory", "feasibility", "evidence")}
+            assessment["increment"].update(kind="mechanism", basis="substantive")
+            assessment["development"] = {"disposition": "proceed", "reason": "Synthetic decision",
+                                         "research_question": task["question"]}
+            return dict(report, outcome=outcome, invocation_id=ident, evidence_sha256=task["evidence_sha256"],
+                        model="gpt-6.2-sol", reason="Synthetic test only", academic_value="pass",
+                        data_feasibility="pass", sociology_review=assessment,
+                        topic_reasoning=packet["topic_reasoning"])
+
+        with patch.object(staged_topic, "VERSION", version), patch.object(
+                staged_topic.run_mode, "CONTROL", self.base / "v007_第7版"):
+            cli("init", "--theme", "Commute", "--research-route", "B", "--review-policy", "light")
+            work = version / "runs_candidate/synthetic_formal"
+            packet = _sample_research_packet(work)
+            report_path = self.base / "exploration.json"
+            write(report_path, packet)
+            cli("research", "--report", report_path)
+            cli("initial", "--external-batch", self.external_batch("initial", 0, "社会学研究", 3))
+            result = cli("initial", "--resume", "--external-batch",
+                         self.external_batch("initial", 10, "American Journal of Sociology", 2))
+            self.assertEqual(result["status"], "preliminary_review")
+            task = cli("prepare")
+            self.assertIn("independent_sociology_review", task)
+            initial = {"question": task["question"]}
+            self.assertEqual(review(strict_report(task, initial, "synthetic-initial", "academic_pass"))["status"],
+                             "design_review")
+            task = cli("prepare")
+            self.assertIn("research_method_options", task)
+            design = _material_report(work, task, run_entry=True)
+            self.assertEqual(review(strict_report(task, design, "synthetic-design", "pass"))["status"],
+                             "supplemental")
+            cli("supplemental", "--external-batch", self.external_batch("supplemental", 20, "社会学研究", 22))
+            result = cli("supplemental", "--resume", "--external-batch",
+                         self.external_batch("supplemental", 50, "American Journal of Sociology", 13))
+            self.assertEqual((result["count"], result["status"]), (40, "final_review"))
+            task = cli("prepare")
+            self.assertIn("formal_review_requirements", task)
+            self.assertIn("light_review_questions", task)
+            self.assertEqual(review(strict_report(task, design, "synthetic-final", "pass"))["status"], "s08_ready")
+            self.assertEqual(cli("s08")["status"], "frozen")
+            self.assertFalse(load(work / "s08_topic.json")["formal_eligible"])
 
     def ready_for_review(self, *, external=False):
         self.cli("init", "--theme", "Commute", "--research-route", "B", "--review-policy", "light")

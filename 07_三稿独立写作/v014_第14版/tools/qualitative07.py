@@ -250,8 +250,12 @@ def native_provider(role, request, folder):
             "沿用前章已成立认识和引注台账，提供本章逐条主张、引用定位及章节正文。"
             "避免复述前章论证。按同一 JSON 稿件合同返回，并绑定 task.pack_id。"
         )
-    elif request.get("chapter_drafts"):
-        instruction += " 合成 chapter_drafts 中的章节，统一引文台账，核对证据与发现，补齐摘要和参考文献。"
+    elif request.get("abstract_only"):
+        instruction = (
+            "依据已保存的 chapter_drafts 拟定论文标题、摘要及关键词。manuscript 只返回一级标题和摘要节。"
+            "返回摘要中的主张及引文台账；沿用章节已有标记和条目。不得重写章节或返回参考文献节。"
+            "使用 task.pack_id。"
+        )
     prompt = instruction + '\n' + json.dumps(request, ensure_ascii=False)
     code = invoke(cli_executable(), folder, prompt, schema, timeout=1800, model='gpt-6.2-sol')
     if code != 0:
@@ -280,9 +284,46 @@ def draft_chapters(provider, context, folder, used):
                 or invocation_receipt(path, "draft", request) != receipt
                 or load(path / "response.json") != draft):
             raise ValueError("Chapter draft receipt is missing, changed or reused")
+        write(path / "chapter_request.json", request)
+        write(path / "chapter_receipt.json", receipt)
         used.add(ident)
         chapters.append({"chapter": chapter["section"], "draft": draft, "invocation_id": ident})
     return chapters
+
+
+def assemble_chapters(task, abstract, chapters):
+    """Join the saved chapter responses in reviewed order, retaining their prose."""
+    expected = [f"{index}、{chapter['section']}" for index, chapter in enumerate(task["sections"], 1)]
+    if len(chapters) != len(expected):
+        raise ValueError("Saved chapters do not cover the reviewed plan")
+    abstract_text = abstract["manuscript"].strip()
+    if not abstract_text.startswith("# ") or re.findall(r"^## (.+)$", abstract_text, re.MULTILINE) != ["摘要"]:
+        raise ValueError("The abstract response must contain only the title and abstract")
+    references, markers, claims = {}, {}, []
+    parts = [abstract_text]
+    for heading, chapter in zip(expected, chapters):
+        body = chapter["manuscript"].strip()
+        if (not body.startswith(f"## {heading}\n")
+                or re.findall(r"^#{1,2} (.+)$", body, re.MULTILINE) != [heading]):
+            raise ValueError(f"Chapter response must contain exactly the reviewed chapter: {heading}")
+        parts.append(body)
+    for heading, response in zip(["摘要", *expected], [abstract, *chapters]):
+        if response["pack_id"] != value_hash(task):
+            raise ValueError("Chapter response belongs to another evidence pack")
+        for item in response["references"]:
+            key, marker = item["source_id"], item["marker"]
+            if (key in references and references[key] != item
+                    or marker in markers and markers[marker] != key):
+                raise ValueError("Incompatible citations across saved chapters")
+            references[key] = item
+            markers[marker] = key
+        for claim in response["claims"]:
+            if claim["section"] != heading:
+                raise ValueError(f"Claim outside its saved chapter: {heading}")
+            claims.append(dict(claim, claim_id=f"C{len(claims) + 1:04d}"))
+    parts.append("## 参考文献\n" + "\n".join(item["entry"] for item in references.values()))
+    return dict(abstract, manuscript="\n\n".join(parts) + "\n",
+                references=list(references.values()), claims=claims)
 
 
 def run_loop(task, work, provider=native_provider, context=None):
@@ -305,7 +346,7 @@ def run_loop(task, work, provider=native_provider, context=None):
             chapter_drafts = []
             if not previous and task.get("reviewed_writing_plan", {}).get("plan_contract") == "progressive_v2":
                 chapter_drafts = draft_chapters(provider, context, folder, used)
-                request["chapter_drafts"] = chapter_drafts
+                request.update(chapter_drafts=chapter_drafts, abstract_only=True)
             draft, author_receipt = provider('draft', request, folder / 'author')
             ident = author_receipt['invocation_id']
             if (not ident or ident in used or verify_locks(author_receipt['files'])
@@ -313,6 +354,9 @@ def run_loop(task, work, provider=native_provider, context=None):
                     or load(folder / 'author/response.json') != draft):
                 raise ValueError('起草调用重复或凭证已变化')
             used.add(ident)
+            if chapter_drafts:
+                draft = assemble_chapters(task, draft, [chapter['draft'] for chapter in chapter_drafts])
+                write(folder / 'assembled_draft.json', draft)
             intake = receive(task, draft)
             if previous is not None and draft['manuscript'] == previous['manuscript']:
                 intake['errors'].append('返修稿未实际修改正文')
@@ -381,7 +425,37 @@ def validate_delivery(work):
         raise ValueError('缺最终独立通过记录')
     latest = report['history'][-1]
     folder = work / f"attempt_{latest['attempt']:03d}"
-    draft = load(folder / 'author/response.json')
+    progressive = task.get("reviewed_writing_plan", {}).get("plan_contract") == "progressive_v2"
+    first = work / "attempt_001"
+    if progressive and (first / "assembled_draft.json").is_file():
+        chapter_count = len(task["sections"])
+        first_row = report["history"][0]
+        if len(first_row.get("chapter_invocations", [])) != chapter_count:
+            raise ValueError("Missing saved chapter invocation history")
+        expected_dirs = [f"chapter_{index:03d}" for index in range(1, chapter_count + 1)]
+        if sorted(path.name for path in first.glob("chapter_*")) != expected_dirs:
+            raise ValueError("Saved chapter directories differ from the reviewed plan")
+        saved_chapters = []
+        context = load(first / expected_dirs[0] / "chapter_request.json")["task"]
+        for index, (name, ident) in enumerate(zip(expected_dirs, first_row["chapter_invocations"]), 1):
+            chapter_dir = first / name
+            chapter = context["sections"][index - 1]
+            expected_request = {"task": context, "chapter_only": chapter, "chapter_number": index,
+                                "prior_chapters": saved_chapters}
+            if (chapter != task["sections"][index - 1]
+                    or expected_request != load(chapter_dir / "chapter_request.json")
+                    or invocation_receipt(chapter_dir, "draft", expected_request) !=
+                    load(chapter_dir / "chapter_receipt.json")):
+                raise ValueError("Saved chapter request or receipt differs from the reviewed plan")
+            saved_chapters.append({"chapter": chapter["section"], "draft": load(chapter_dir / "response.json"),
+                                   "invocation_id": ident})
+        rebuilt = assemble_chapters(task, load(first / "author/response.json"),
+                                   [item["draft"] for item in saved_chapters])
+        if rebuilt != load(first / "assembled_draft.json"):
+            raise ValueError("Assembled text differs from the saved chapter responses")
+    elif progressive:
+        raise ValueError("Missing evidence of programmatic chapter assembly")
+    draft = load(folder / ('assembled_draft.json' if progressive and folder == first else 'author/response.json'))
     intake = receive(task, draft)
     if intake != load(folder / 'intake.json') or draft['manuscript'] != (folder / 'manuscript.md').read_text(encoding='utf-8'):
         raise ValueError('最终稿件与技术门禁记录不一致')

@@ -341,7 +341,8 @@ def search(work, state, phase, resume, *, budget_migration=None, external=None):
             state[f"{phase}_receipt_sha256"] = literature_receipt_hash(work, phase)
         if light:
             if phase == "initial":
-                state.update(initial_sha256=digest(matrix), status="supplemental",
+                state.update(initial_sha256=digest(matrix),
+                             status="preliminary_review" if state["mode"] == "formal" else "supplemental",
                              question=load(work / "explanation_exchange.json")["candidate_question"])
             else:
                 state.update(merged_sha256=digest(load(work / "merged_literature.json")), status="final_review")
@@ -576,11 +577,14 @@ def review(work, state, report):
     final = state["status"] == "final_review" or state.get("review_phase") == "final"
     light = light_review(work, state)
     if light:
-        if not final or report.get("outcome") == "academic_pass":
-            raise ValueError("Light review is only due after supplemental search")
-        validate_light_report(report)
-        if report["invocation_id"] == load(work / "explanation_exchange.json").get("research_actor"):
+        if not final and state["mode"] != "formal":
+            raise ValueError("Experimental light review is only due after supplemental search")
+        if final:
+            validate_light_report(report)
+        if report.get("invocation_id") == load(work / "explanation_exchange.json").get("research_actor"):
             raise ValueError("Light review requires a separate invocation from the researcher")
+        if state["mode"] == "formal" and state["status"] == "preliminary_review" and report.get("outcome") == "pass":
+            raise ValueError("Formal initial review must precede the design review")
     strict = not light or state["mode"] == "formal"
     source = work / ("merged_literature.json" if final else "initial/literature_matrix.json")
     theory = work / "initial/theories.json"
@@ -600,7 +604,7 @@ def review(work, state, report):
             check_topic_reasoning(stage, bundles.get(stage, {}), {"verdict": "READY"})
     if strict and outcome in {"pass", "academic_pass", "missing_data", "materials_pending"} and report.get("academic_value") != "pass":
         raise ValueError("An explicit academic value pass is required")
-    if light or (state.get("reality_first") and outcome in {"pass", "missing_data"}):
+    if (light and final) or (state.get("reality_first") and outcome in {"pass", "missing_data"}):
         packet = report.get("research_case", {})
         if (not isinstance(packet, dict) or packet.get("core_question") != report["question"]
                 or not packet.get("context")):
@@ -638,7 +642,7 @@ def review(work, state, report):
         if method:
             state["research_method"] = method
         state["status"] = "s08_ready" if final else "supplemental"
-        if light:
+        if light and final:
             state["final_review_sha256"] = digest(report)
         if not final:
             state["initial_sha256"] = digest(load(source))
@@ -909,7 +913,7 @@ def prepare(work, state):
     final = status == "final_review" or state.get("review_phase") == "final"
     path = work / ("merged_literature.json" if final else "initial/literature_matrix.json")
     theory = work / "initial/theories.json"
-    if light:
+    if light and (final or state["mode"] != "formal"):
         task = {"status": status, "theme": state["theme"], "question": state.get("question"),
                 "research_route": "B", "review_policy": "light", "research_context": load_research(work, state)}
         if final:
