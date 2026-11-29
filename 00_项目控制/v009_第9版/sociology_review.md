@@ -17,9 +17,9 @@
 学术初审可用 academic_pass 放行一个具备明确候选贡献、已有实质学术深化、但仍待核对近邻覆盖范围的问题。此时增量可标 pending 并写明待核事项；进入补查、归档或冻结前仍须形成正向增量判断。
 保留 3.x 论证字段的确切键名。topic_reasoning.opportunity 与 topic_reasoning.question 各含 reasoning 字符串，topic_reasoning.deepening 含 reasoning 字符串及 change_kind（academic/design_only/unresolved）。使用其他键名的评审报告需退回修正格式，保留原裁决。
 
-## 6.0C（6.0B light 单次轻审模式）
+## 6.0B light
 
-新建实验时使用 `init <run_id> --mode dev --research-route B --review-policy light --theme <主题>`。后续命令读取运行已绑定的策略。按 `prepare → research → initial → supplemental → prepare → review → s08` 推进。正式候选和既有 standard 运行沿用上文。
+6.0C（单次轻审模式）：新建实验时使用 `init <run_id> --mode dev --research-route B --review-policy light --theme <主题>`。后续命令读取运行已绑定的策略。按 `prepare → research → initial → supplemental → prepare → review → s08` 推进。正式候选和既有 standard 运行沿用上文。
 
 探索包提交 `reality`、`event_packet`、`exchange`、`issue_plan`。`exchange` 保留 `expectation`、`observation`、`initial_explanation`、`candidate_question`、`research_actor`、`search_focus`。研究者在 `challenge` 写明竞争解释和反例。程序绑定探索包、实际事件比较和查证方向。
 
