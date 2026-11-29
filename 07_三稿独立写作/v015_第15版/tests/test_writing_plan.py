@@ -49,6 +49,29 @@ class WritingPlanTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "match the framework"):
             writing_plan.render(dict(invalid, chapters=invalid["chapters"][:-1]))
 
+    def test_progressive_plan_groups_dimensions_and_rejects_a_broken_theory_transition(self):
+        data = packet(2)
+        for chapter_task in data["chapters"]:
+            chapter_task.update(question="What happens?", prior_understanding="Prior result",
+                                argument="Compare mechanisms", evidence_use="Use the material")
+            for section in chapter_task["sections"]:
+                section.update(question="How?", prior_understanding="Earlier result", bridge="Next comparison")
+        data["chapters"][1]["dimension_ids"] = ["d0", "d1"]
+        data["chapters"] = [data["chapters"][0], data["chapters"][1], data["chapters"][-1]]
+        data["sources"]["A"] = {"kind": "literature", "label": "Fixture study", "locator": "abstract"}
+        data.update(plan_contract="progressive",
+                    core_readings={"A": dict.fromkeys(writing_plan.READING_FIELDS, "Reading detail")},
+                    review_paths=[
+                        {"question": "How?", "explanation": "First approach", "open_question": "When?",
+                         "source_ids": ["A"]},
+                        {"question": "When?", "explanation": "Second approach", "open_question": "For whom?",
+                         "source_ids": ["A"]}],
+                    review_synthesis="Compare scope conditions and derive the dimensions")
+        self.assertIn("统一评述", writing_plan.render(data))
+        data["review_paths"][1]["question"] = "Unconnected question"
+        with self.assertRaisesRegex(ValueError, "preceding open question"):
+            writing_plan.render(data)
+
     def test_default_plan_and_explicit_full_policy(self):
         with tempfile.TemporaryDirectory(dir=run_mode.ROOT) as folder:
             with patch.object(run_mode, "RUNS", Path(folder)):

@@ -41,6 +41,8 @@ def frozen_source(directory):
     locks = [file_lock(inside(run, name)) for name in names if inside(run, name).is_file()]
     locks.extend(file_lock(path) for path in staged_topic.verify_external_literature(
         run, state, literature, inside(run, names[3])))
+    if freeze["mode"] == "formal" and state.get("literature_tracks"):
+        staged_topic.run_mode.research_run(run)
     if method["path"] != "quantitative":
         decision = final["method_assessment"]["paths"][method["path"]]
         verify_material_review(run, method["path"], decision, freeze["question"])
@@ -48,7 +50,7 @@ def frozen_source(directory):
         locks.extend(file_lock(inside(preliminary, name)) for name in
                      ("conversion.json", "material_receipt.json", "events.jsonl", "response.json"))
         budget_file = inside(run, "run_manifest.json")
-        budget = load(budget_file)["workload"]["11"]["native_search_actions"]
+        budget = load(inside(run, "run_manifest.json"))["workload"]["11"]["native_search_actions"]
         receipt = load(inside(preliminary, "material_receipt.json"))
         replay = qual_materials.read_materials(preliminary, budget)
         if any(receipt[key] != value for key, value in replay.items()):
@@ -147,8 +149,6 @@ def reviewed_plan(run, status_file, locks):
 
 def qualitative(source, attempt):
     run, freeze, final, literature, theories, locks = source
-    if freeze["scope"] != "experimental":
-        raise ValueError("当前定性入口仅支持实验运行")
     if not re.fullmatch(r"attempt_[0-9]{3}", attempt):
         raise ValueError("分析批次必须为 attempt_NNN")
     method = freeze["research_method"]["path"]
@@ -239,6 +239,13 @@ def qualitative(source, attempt):
                    file_lock(Path(__file__).with_name("stage07.py"))])
     if plan:
         task["reviewed_writing_plan"] = plan
+        if plan.get("plan_contract") == "progressive":
+            task["sections"] = [
+                {"section": chapter["title"], "task": chapter["task"],
+                 "matrix_results": bool(chapter.get("dimension_ids")) or chapter["id"] == "conclusion"}
+                for chapter in plan["chapters"]
+            ]
+            task["progressive_structure"] = True
         task["writing_budget"]["revisions"] = min(writing_policy["revisions"], max(0, 2 - spent))
     if verify_locks(task["input_files"]):
         raise ValueError("准备期间定性写作输入发生变化")

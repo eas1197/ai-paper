@@ -13,7 +13,7 @@ sys.path[:0] = [str(ROOT / "04_议题文献与现实/v012_第12版/tools"),
 from event_protocol import PUBLIC_EVENT_SOURCES
 from method_paths import select_method, verify_material_review
 from native_library import registry
-from run_mode import verified_run
+from run_mode import research_run
 
 registry()
 from codex_literature import cli_executable, evidence, invoke, url_event
@@ -101,7 +101,7 @@ def record_review(work, folder, report):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dev-run", type=Path, required=True)
+    parser.add_argument("--dev-run", "--run", type=Path, required=True)
     parser.add_argument("--attempt", required=True)
     operation = parser.add_mutually_exclusive_group(required=True)
     operation.add_argument("--conversion", type=Path)
@@ -115,7 +115,7 @@ def main():
     args = parser.parse_args()
     if (args.framework and not args.conversion) or (args.framework_revision and not args.matrix):
         parser.error("Framework collection requires --conversion; revision requires --matrix")
-    manifest = verified_run(args.dev_run)
+    manifest = research_run(args.dev_run)
     if not all(re.fullmatch(r"attempt_[0-9]{3}", value)
                for value in (args.attempt, args.preliminary_attempt)):
         parser.error("Use a numbered qualitative search attempt")
@@ -196,7 +196,7 @@ def main():
                    or (existing / "events.jsonl").exists()
                    for existing in area.glob("attempt_[0-9][0-9][0-9]") if existing.is_dir())
         if used >= batch_cap:
-            raise ValueError("Experimental qualitative search batch budget exhausted")
+            raise ValueError("Qualitative search batch budget exhausted")
         folder.mkdir(exist_ok=False)
     write(folder / "conversion.json", packet)
     if framework:

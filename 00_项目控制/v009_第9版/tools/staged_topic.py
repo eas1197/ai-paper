@@ -20,7 +20,7 @@ from topic32 import TASKS, check as check_topic_reasoning
 REGISTRY = registry()
 from abstract_acquisition import job_lock
 from codex_literature import (EXTERNAL_ENGINE, collect, evidence, external_batch, group,
-                              receive_external, url_event)
+                              next_track, receive_external, track_counts, url_event)
 from provider_receipts import contained, external_receipt
 from collect_common import digest, load, normalize, sha, write
 from native_receiving import receive
@@ -83,6 +83,8 @@ def route(history, outcome):
 
 
 def init(run_id, mode, theme, *, full_paper=False, research_route="A", review_policy="standard"):
+    if full_paper and mode != "dev":
+        raise ValueError("Use the formal candidate writing entry")
     if research_route not in {"A", "B"} or (research_route == "B" and mode != "dev"):
         raise ValueError("6.0B is an experimental research route")
     if review_policy not in {"standard", "light"} or (
@@ -99,10 +101,16 @@ def init(run_id, mode, theme, *, full_paper=False, research_route="A", review_po
             raise ValueError("Invalid run ID")
         work = VERSION / "runs_candidate" / run_id
         work.mkdir(parents=True, exist_ok=False)
+        workload = {"11": {"max_batches": 3, "native_search_actions": 24, "timeout_seconds": 720},
+                    "07": {"revisions": 2}}
+        write(work / "run_manifest.json", {
+            "run_id": run_id, "run_mode": "formal", "scope": "formal_candidate",
+            "formal_eligible": False, "workload": workload, "workload_sha256": run_mode.digest(workload),
+        })
     state = {"run_id": run_id, "mode": mode, "theme": theme, "review_policy": review_policy,
           "policy_sha256": digest(POLICY), "history": [], "status": "reality", "formal_eligible": False,
           "reality_first": True, "method_paths": True, "qual_search_receipts": True,
-          "explanation_first": True, "issue_search": True, "topic_reasoning_required": True}
+          "explanation_first": True, "issue_search": True, "topic_reasoning_required": True, "literature_tracks": True}
     if research_route == "B":
         state.update(research_route="B", status="research_exploration")
     if review_policy == "light":
@@ -235,6 +243,13 @@ def search(work, state, phase, resume, *, budget_migration=None, external=None):
               "journals": journals, "max_batches": budget.get("max_batches", 3),
               "timeout_seconds": budget.get("timeout_seconds", 720),
               "excluded_titles": [row["title"] for row in initial["rows"]] if initial else []}
+    if state.get("literature_tracks"):
+        english = POLICY["journals"][-2:]
+        config["tracks"] = {
+            "zh": {"journals": POLICY["journals"][:-2], "target": 22 if limit == 35 else 3},
+            "en": {"journals": english, "target": 13 if limit == 35 else 2},
+        }
+        config["max_batches"] = 6
     if plan:
         config["search_guidance"] = {
             **plan, "candidate_question": load(work / "explanation_exchange.json")["candidate_question"],
@@ -262,36 +277,44 @@ def search(work, state, phase, resume, *, budget_migration=None, external=None):
         initial, original = receipt(first, journals)
         if digest(initial) != state["initial_sha256"]:
             raise ValueError("Initial evidence changed after review")
-        ids = {row["observation_id"] for paper in initial["rows"][:POLICY[state["mode"]]["initial"]]
+        selected = initial["rows"][:POLICY[state["mode"]]["initial"]]
+        if state.get("literature_tracks"):
+            selected = initial["rows"]
+        ids = {row["observation_id"] for paper in selected
                for row in paper["provenance"]}
         original_rows = [row for row in original["observations"] if row["observation_id"] in ids]
     bundle = collect(config, folder, VERSION / "search_prompt.txt", SCHEMA, resume=resume,
                      budget_migration=budget_migration, external=external,
-                     initial_observations=original_rows if config.get("topic_batch_budget") else ())
+                     initial_observations=original_rows if config.get("topic_batch_budget") or config.get("tracks") else ())
     matrix, checkpoint = receipt(folder, journals)
     if plan:
         write(folder / "journal_tiers.json", {
             "core_nine": [row["article_id"] for row in matrix["rows"] if row["journal"] in POLICY["journals"]],
             "specialist": [row["article_id"] for row in matrix["rows"] if row["journal"] not in POLICY["journals"]],
         })
+    tracks = track_counts(config, checkpoint["observations"], original_rows)
+    complete = all(row["deficit"] == 0 for row in tracks.values())
+    if tracks:
+        write(folder / "language_tracks.json", tracks)
     if phase == "initial":
         theory_rows = theories(folder, checkpoint)
         write(folder / "theories.json", theory_rows)
         count = matrix["verified_rows"]
-        ready = count >= limit and bool(theory_rows)
+        ready = complete and count >= limit and bool(theory_rows)
     else:
         # Two independent collectors reuse batch names; scope these IDs before cross-stage merging.
         scoped = [dict(row, observation_id="supplemental:" + row["observation_id"])
                   for row in checkpoint["observations"]]
         merged, conflicts = group([*original_rows, *scoped])
         count = len(merged)
-        ready = count >= sum(POLICY[state["mode"]].values())
+        ready = complete and count >= sum(POLICY[state["mode"]].values())
         if ready and bundle["status"] != "experimental_budget_exceeded":
             write(work / "merged_literature.json", {"rows": merged, "conflicts": conflicts,
                   "initial_sha256": digest(initial), "supplemental_sha256": digest(matrix)})
     if ready and bundle["status"] != "experimental_budget_exceeded":
-        if light:
+        if light or tracks:
             state[f"{phase}_receipt_sha256"] = literature_receipt_hash(work, phase)
+        if light:
             if phase == "initial":
                 state.update(initial_sha256=digest(matrix), status="supplemental",
                              question=load(work / "explanation_exchange.json")["candidate_question"])
@@ -300,7 +323,7 @@ def search(work, state, phase, resume, *, budget_migration=None, external=None):
         else:
             state["status"] = "preliminary_review" if phase == "initial" else "final_review"
     state["latest_search"] = {"phase": phase, "verified_count": count,
-                              "collection_sha256": matrix["collection_sha256"]}
+                              "collection_sha256": matrix["collection_sha256"], "tracks": tracks}
     return {"phase": phase, "count": count, "status": state["status"], "collection_status": bundle["status"]}
 
 
@@ -383,7 +406,12 @@ def advance(work, state):
     if (phase == "supplemental" and assessed.get("phase") == phase
             and assessed.get("collection_sha256") == catalog["collection_sha256"]):
         count = assessed["verified_count"] - POLICY[state["mode"]]["initial"]
+    tracks = assessed.get("tracks", {}) if assessed.get("collection_sha256") == catalog["collection_sha256"] else {}
+    if tracks:
+        count = config["target"] - sum(row["deficit"] for row in tracks.values())
     decision = literature_next(checkpoint, max(0, count), config["target"])
+    if tracks:
+        decision["tracks"] = tracks
     decision.update(phase=phase, origin="controller", collection_id=result["collection_id"],
                     collection_sha256=catalog["collection_sha256"],
                     checkpoint_sha256=digest(checkpoint))
@@ -501,7 +529,7 @@ def verify_light_material(work, path, decision):
     for name in ("material_receipt.json", "conversion.json", "events.jsonl", "response.json"):
         contained(folder, name)
     receipt = load(folder / "material_receipt.json")
-    budget = run_mode.verified_run(work)["workload"]["11"]["native_search_actions"]
+    budget = run_mode.research_run(work)["workload"]["11"]["native_search_actions"]
     replay = read_materials(folder, budget)
     if (receipt.get("formal_eligible") is not False
             or receipt.get("material_kind") != "qualitative_empirical"
@@ -716,6 +744,13 @@ def evidence_hash(work, state, path, theory):
             if digest(evidence["papers"]) != state.get("merged_sha256"):
                 raise ValueError("Accepted merged literature changed")
         evidence.update(run_id=state["run_id"], review_policy="light")
+    if state.get("literature_tracks") and not light:
+        phases = ("initial", "supplemental") if path.name == "merged_literature.json" else ("initial",)
+        for phase in phases:
+            receipt_sha256 = literature_receipt_hash(work, phase)
+            if receipt_sha256 != state.get(f"{phase}_receipt_sha256"):
+                raise ValueError(f"Accepted {phase} track receipts changed")
+            evidence[f"{phase}_receipt_sha256"] = receipt_sha256
     verify_external_literature(work, state, evidence["papers"], theory)
     if state.get("reality_first"):
         evidence["reality"] = load_reality(work, state)
@@ -829,11 +864,24 @@ def prepare(work, state):
                     "source_instruction": PUBLIC_EVENT_SOURCES,
                     "instruction": "比较真实事件，在 exchange 写明预期、解释、反例、竞争解释和查证方向。"
                                    "提交 reality、event_packet、exchange 和 issue_plan。",
-                    "workload": run_mode.verified_run(work)["workload"]}
+                    "workload": run_mode.research_run(work)["workload"]}
         return {"status": status, "theme": state["theme"], "research_route": "B",
                 "requirements": TASKS, "source_instruction": PUBLIC_EVENT_SOURCES,
                 "instruction": "自主查证、比较候选、选理论、回看审查意见并重构。成果可反复迭代，各证据及独立反诘须可追溯。",
-                "workload": run_mode.verified_run(work)["workload"]}
+                "workload": run_mode.research_run(work)["workload"]}
+    if status in {"initial", "supplemental"} and state.get("literature_tracks"):
+        checkpoint = work / status / "checkpoint.json"
+        tracks = state.get("latest_search", {}).get("tracks", {}) if checkpoint.exists() else {}
+        if not tracks:
+            target = POLICY[state["mode"]][status]
+            tracks = {"zh": {"target": 22 if target == 35 else 3},
+                      "en": {"target": 13 if target == 35 else 2}}
+            tracks = {key: dict(row, deficit=row["target"]) for key, row in tracks.items()}
+        history = load(checkpoint)["batches"] if checkpoint.exists() else []
+        selected = next_track(tracks, history)
+        return {"status": status, "tracks": tracks, "next_track": selected or ("zh" if status == "initial" else None),
+                "journals": {"zh": POLICY["journals"][:-2], "en": POLICY["journals"][-2:]},
+                "initial_requires_theory": status == "initial"}
     final = status == "final_review" or state.get("review_phase") == "final"
     path = work / ("merged_literature.json" if final else "initial/literature_matrix.json")
     theory = work / "initial/theories.json"
@@ -849,6 +897,12 @@ def prepare(work, state):
         return task
     task = {"status": status, "theme": state["theme"], "question": state.get("question"),
             "existing_v32_tasks": TASKS, "revision_uses_existing_evidence": True}
+    if state.get("literature_tracks"):
+        task["theory_construction_instruction"] = (
+            "为每篇核心文献记录研究问题、理论解释、主要发现、成立条件、解释边界、理论关系和本文用途；"
+            "以已核验来源定位。先用上一解释留下的问题引出下一解释，再统一评述并推导分析维度。"
+            "维度是待检验的分析工具，经验分析后再确定发现、案例配置和章节。"
+        )
     task["review_scope"] = {
         "preliminary_review": "先审查问题的学术价值；证据可得性尚待检查时，可用 academic_pass 保留该判断，转入研究设计。命题是否成立留待经验分析。",
         "design_review": "审查能否取得真实、可核验且适用的证据；区分待查证据与确认不可得。",

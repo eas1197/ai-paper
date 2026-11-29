@@ -111,13 +111,13 @@ def _native_event(url, event_id, snippet):
                       "results": [{"url": url, "snippet": snippet}]}})
 
 
-def _native_literature(offset):
+def _native_literature(offset, journal="社会学研究", count=5):
     def invoke(executable, folder, prompt, schema, **kwargs):
         papers, events = [], []
-        for number in range(offset, offset + 5):
+        for number in range(offset, offset + count):
             url = f"https://example.org/paper/{number}"
             excerpt = f"组织派工改变不同制度情境下的劳动分工第{number}条"
-            papers.append({"journal": "社会学研究", "title": f"派工机制的比较研究第{number}篇",
+            papers.append({"journal": journal, "title": f"派工机制的比较研究第{number}篇",
                            "authors": ["研究者"], "year": 2024, "doi": "",
                            "relevance": "direct", "relevance_reason": "比较组织派工",
                            "abstract_summary": excerpt * 5, "abstract_excerpt": excerpt,
@@ -181,6 +181,9 @@ class LightReviewTest(unittest.TestCase):
             staged_topic.main()
         if command != "init":
             return json.loads(out.getvalue())
+        # These single-journal receipts exercise the historical unsegmented contract.
+        path = self.work.parent / run_id / "staged_topic.json"
+        write(path, {key: val for key, val in load(path).items() if key != "literature_tracks"})
 
     def submit(self, command, packet):
         path = self.base / f"{command}.json"
@@ -192,10 +195,10 @@ class LightReviewTest(unittest.TestCase):
              patch("codex_literature.invoke", side_effect=_native_literature(offset)):
             return self.cli(phase, run_id=run_id)
 
-    def external_literature(self, phase, offset):
-        source = self.base / f"input_{phase}"
+    def external_batch(self, phase, offset, journal, count):
+        source = self.base / f"input_{phase}_{offset}"
         source.mkdir()
-        _native_literature(offset)(None, source, None, None)
+        _native_literature(offset, journal, count)(None, source, None, None)
         batch = load(source / "response.json")
         snapshots = []
         for index, paper in enumerate(batch["papers"]):
@@ -204,7 +207,32 @@ class LightReviewTest(unittest.TestCase):
             snapshots.append({"url": paper["abstract_url"], "file": path.name, "sha256": staged_topic.sha(path)})
         report = source / "external_batch.json"
         write(report, dict(batch, snapshots=snapshots))
-        return self.cli(phase, "--external-batch", report)
+        return report
+
+    def external_literature(self, phase, offset, *, journal="社会学研究", count=5, resume=False):
+        report = self.external_batch(phase, offset, journal, count)
+        return self.cli(phase, "--external-batch", report, *(["--resume"] if resume else []))
+
+    def test_formal_search_uses_5_plus_35_with_independent_counts(self):
+        work = self.base / "formal"
+        work.mkdir()
+        state = {"run_id": work.name, "mode": "formal", "status": "initial",
+                 "theme": "Formal fixture", "literature_tracks": True}
+        en = "American Journal of Sociology"
+        for phase, offset, journal, count, resume in (
+                ("initial", 0, "社会学研究", 3, False), ("initial", 10, en, 2, True)):
+            staged_topic.search(work, state, phase, resume,
+                                external=self.external_batch(phase, offset, journal, count))
+        self.assertEqual(state["status"], "preliminary_review")
+        state.update(status="supplemental", initial_sha256=digest(load(work / "initial/literature_matrix.json")))
+        staged_topic.search(work, state, "supplemental", False,
+                            external=self.external_batch("supplemental", 20, "社会学研究", 22))
+        self.assertEqual(state["latest_search"]["tracks"]["en"]["deficit"], 13)
+        result = staged_topic.search(work, state, "supplemental", True,
+                                     external=self.external_batch("supplemental", 50, en, 13))
+        self.assertEqual((result["count"], result["status"]), (40, "final_review"))
+        self.assertTrue(staged_topic.evidence_hash(work, state, work / "merged_literature.json",
+                                                  work / "initial/theories.json"))
 
     def ready_for_review(self, *, external=False):
         self.cli("init", "--theme", "Commute", "--research-route", "B", "--review-policy", "light")
@@ -223,6 +251,33 @@ class LightReviewTest(unittest.TestCase):
         self.assertEqual(task["light_review_questions"], list(staged_topic.LIGHT_QUESTIONS))
         self.assertNotIn("topic_reasoning_instruction", task)
         return _material_report(self.work, task)
+
+    def test_external_tracks_preserve_language_deficits_and_cross_phase_dedup(self):
+        self.cli("init", "--theme", "Commute", "--research-route", "B", "--review-policy", "light")
+        state = load(self.state)
+        state["literature_tracks"] = True
+        write(self.state, state)
+        packet = _sample_research_packet(self.work)
+        for key in ("critical_actor", "critical_receipt"):
+            packet["exchange"].pop(key)
+        packet.pop("topic_reasoning")
+        self.submit("research", packet)
+        self.assertEqual(self.cli("prepare")["next_track"], "zh")
+        self.assertEqual(self.external_literature("initial", 0)["status"], "initial")
+        self.assertEqual(self.cli("prepare")["next_track"], "en")
+        self.assertEqual(self.cli("prepare")["tracks"]["en"]["deficit"], 2)
+        en = "American Sociological Review"
+        self.assertEqual(self.external_literature("initial", 30, journal=en, count=2, resume=True)["status"],
+                         "supplemental")
+        first = self.external_literature("supplemental", 1)
+        self.assertEqual(first["status"], "supplemental")
+        tracks = self.cli("prepare")["tracks"]
+        self.assertEqual(tracks["zh"]["unique_added"], 1)
+        self.assertEqual(tracks["zh"]["deduplicated_or_conflicting"], 4)
+        self.external_literature("supplemental", 40, journal=en, count=2, resume=True)
+        self.assertEqual(self.cli("prepare")["next_track"], "zh")
+        self.assertEqual(self.external_literature("supplemental", 7, count=2, resume=True)["status"],
+                         "final_review")
 
     def test_light_end_to_end_and_question_binding(self):
         report = self.ready_for_review()

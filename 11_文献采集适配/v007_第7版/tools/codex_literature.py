@@ -152,9 +152,11 @@ def receive_external(work, journals, *, publish=True):
         if batch["response_sha256"] != sha(path):
             raise ValueError("External batch manifest changed")
         data, trace = external_batch(path)
+        track = batch.get("track")
+        batch_journals = state["config"]["tracks"][track]["journals"] if track else journals
         for position, row in enumerate(data["papers"], 1):
             try:
-                restored = observation(row, trace, journals, name, position, external=True)
+                restored = observation(row, trace, batch_journals, name, position, external=True)
             except (ValueError, KeyError, TypeError):
                 continue
             observations.append(dict(restored, searched_at=batch["finished_at"]))
@@ -290,6 +292,32 @@ def invoke(executable, work, prompt, schema, *, timeout, model=None):
                               stdout=events, stderr=errors, env=env, timeout=timeout).returncode
 
 
+def track_counts(config, observations, prior=()):
+    """Count unique verified additions separately for each journal track."""
+    before, _ = group(prior)
+    scoped = [dict(row, observation_id="supplemental:" + row["observation_id"])
+              for row in observations] if prior else observations
+    combined, _ = group([*prior, *scoped])
+    counts = {}
+    for key, track in config.get("tracks", {}).items():
+        journals = track["journals"]
+        submitted = sum(row["journal"] in journals for row in observations)
+        added = sum(row["journal"] in journals for row in combined) - sum(
+            row["journal"] in journals for row in before)
+        counts[key] = {"target": track["target"], "verified_observations": submitted,
+                       "unique_added": added, "deduplicated_or_conflicting": submitted - added,
+                       "deficit": max(0, track["target"] - added)}
+    return counts
+
+
+BASELINE_COLLECTOR = "eaca7569c4a65152659bf817121b723895a5f3714c9e37b58dde46127f739842"
+
+
+def next_track(counts, batches):
+    missing = [key for key, summary in counts.items() if summary["deficit"]]
+    return min(missing, key=lambda key: sum(entry.get("track") == key for entry in batches), default=None)
+
+
 def collect(config, work, template, schema, *, resume=False, pilot=None, budget_migration=None,
             initial_observations=(), external=None):
     work = work.resolve()
@@ -322,6 +350,11 @@ def collect(config, work, template, schema, *, resume=False, pilot=None, budget_
         if resume and external is None and state["config_sha256"] == digest(
                 [ENGINE, config, sha(template), sha(schema), PRE_ADAPTER_COLLECTOR]):
             state["config_sha256"] = identity
+        if resume and not config.get("tracks") and state["config"] == config:
+            previous = digest([engine, config, sha(template), sha(schema), BASELINE_COLLECTOR])
+            if state["config_sha256"] == previous:
+                state["previous_config_sha256"] = previous
+                state["config_sha256"] = identity
         if resume and not config.get("topic_batch_budget") and state["config"] == config:
             previous = digest([ENGINE, config, sha(template), sha(schema), UNCHANGED_COLLECTOR_CONTRACT])
             if state["config_sha256"] == previous:
@@ -377,7 +410,14 @@ def collect(config, work, template, schema, *, resume=False, pilot=None, budget_
                           for row in state["observations"]]
                 combined, _ = group([*initial_observations, *scoped])
                 effective_count = len(combined) - len(prior)
-            if effective_count >= config["target"] and external is None:
+            counts = track_counts(config, state["observations"], initial_observations)
+            track = next_track(counts, state["batches"])
+            if counts and not track:
+                if external is None or config.get("topic_search_phase") != "initial":
+                    break
+                track = "zh"  # A final source-backed theory note can still be supplied.
+            batch_journals = config["tracks"][track]["journals"] if track else config["journals"]
+            if not counts and effective_count >= config["target"] and external is None:
                 break
             if len(state["batches"]) - len(state.get("login_preflight_only_batches", [])) >= config["max_batches"]:
                 break
@@ -385,11 +425,13 @@ def collect(config, work, template, schema, *, resume=False, pilot=None, budget_
             directory = work / batch
             directory.mkdir()
             entry = {"batch": batch, "started_at": now(), "status": "started"}
+            if track:
+                entry["track"] = track
             state["batches"].append(entry)
             write(checkpoint, state)
             prompt = template.read_text(encoding="utf-8").format(
-                theme=config["theme"], journals="、".join(config["journals"]),
-                desired=min(24, config["target"] - effective_count
+                theme=config["theme"], journals="、".join(batch_journals),
+                desired=min(24, (counts[track]["deficit"] if track else config["target"] - effective_count)
                             + (0 if config.get("search_guidance") else 3)),
                 accepted=json.dumps([*config.get("excluded_titles", []),
                                      *(r["title"] for r in papers)], ensure_ascii=False),
@@ -434,7 +476,7 @@ def collect(config, work, template, schema, *, resume=False, pilot=None, budget_
             finished_at = now()
             for position, row in enumerate(data["papers"], 1):
                 try:
-                    item = observation(row, trace, config["journals"], batch, position,
+                    item = observation(row, trace, batch_journals, batch, position,
                                        external=external is not None)
                     state["observations"].append(item if external is None else dict(item, searched_at=finished_at))
                 except (ValueError, KeyError, TypeError) as exc:

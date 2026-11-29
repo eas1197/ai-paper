@@ -31,6 +31,8 @@ def receive(task, draft):
     text = draft['manuscript']
     profile = {'sections': [{'id': str(i), 'title': row['section']}
                             for i, row in enumerate(task['sections'], 1)]}
+    if task.get("progressive_structure"):
+        profile["progressive"] = True
     sections, structure, counts, abstract_count = parse_structure(text, None, profile, errors)
     limit = task.get('writing_budget', {}).get('max_words')
     if limit is not None and sum(counts.values()) > limit:
@@ -74,6 +76,9 @@ def receive(task, draft):
     if not refs or used != set(refmap):
         errors.append('正文引文与参考文献须逐条对应')
     empirical = {'摘要', '五、经验发现', '六、讨论与结论'}
+    if task.get("progressive_structure"):
+        empirical = {"摘要"} | {f"{i}、{row['section']}" for i, row in enumerate(task["sections"], 1)
+                               if row["matrix_results"]}
     if not empirical <= empirical_sections:
         errors.append('摘要、经验发现和结论必须绑定实证矩阵')
     if not {r['dimension_id'] for r in task['findings']} <= covered:
@@ -94,8 +99,8 @@ REVIEW_CHECKS = (
 SUBSTANTIVE_REVIEW_QUESTIONS = (
     '1. 全文是否围绕同一个核心问题推进？',
     '2. 各章节之间是否具有真实的逻辑承接？',
-    '3. 文献综述是否形成解释路径，而非文献罗列？',
-    '4. 本文理论框架是否具有明确的解释增量？',
+    '3. 是否逐一指出前一视角留下的问题，并由下一视角回应，最后统一评述？',
+    '4. 理论是否推导出分析维度，经验材料与反例是否支持各维度下的论证及其边界？',
     '5. 定性案例是否同时具有叙事完整性和分析价值？',
     '6. 段落是否存在重复论证、机械衔接或防御性表达？',
     '7. 摘要和结论是否准确回应研究发现？',
@@ -204,12 +209,15 @@ def native_provider(role, request, folder):
         if role == 'review' else
         '依据冻结材料和原语言规则撰写完整定性论文；严格落实七项写作原则：'
         '1.全文与段落层层递进而非章节拼接；2.文献综述按解释路径递进，每篇文献承担明确论证功能且原则上置于最关键位置只出现一次；'
-        '3.严格区分各章节功能不提前越位；4.经验分析每节聚焦一个主要案例，先完整交代关键事件再解释，采用阶段性时间表达；'
+        '3.严格区分各章节功能不提前越位；4.依据经验分析组织各节，完整交代关键事件后展开解释，采用阶段性时间表达；'
         '5.围绕对象命题与机制推进，避免“某某学者认为”领句（经典理论家例外）；6.不用防御性自我反驳，将适用范围融入判断本身；'
-        '7.结论采用总起段加若干简短结论及解释段。六节标题使用一、至六、的顺序，'
+        '7.结论采用总起段加若干简短结论及解释段。正文采用任务所列标题及顺序，'
         '摘要和结果、结论绑定真实矩阵。提供逐条主张及来源定位台账，不得虚构。'
         '若有返修任务，按其逐项修改整个稿件，不得改变冻结结论与证据强度。'
     )
+    if role == "draft":
+        instruction += (" 章节使用阿拉伯数字加顿号（1、2、依次编号）。"
+                        if request["task"].get("progressive_structure") else "章节依次用中文数字加顿号。")
     prompt = instruction + '\n' + json.dumps(request, ensure_ascii=False)
     code = invoke(cli_executable(), folder, prompt, schema, timeout=1800, model='gpt-6.2-sol')
     if code != 0:
@@ -285,7 +293,7 @@ def run_loop(task, work, provider=native_provider, context=None):
     except (OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
         final_status = 'blocked'
         feedback = {'error': str(exc)}
-    report = {'status': final_status, 'scope': 'experimental', 'formal_eligible': False,
+    report = {'status': final_status, 'scope': task.get('scope', 'experimental'), 'formal_eligible': False,
               'pack_id': value_hash(task), 'history': history, 'feedback': feedback,
               'business_quality_automatic': False, 'submission_enabled': False,
               'output_files': [file_lock(p) for p in sorted(work.rglob('*')) if p.is_file()]}
@@ -348,6 +356,8 @@ def export_delivery(work):
     if report['status'] != 'passed':
         raise ValueError('未通过独立审查，不得交付论文')
     final = Path(work) / f"attempt_{report['history'][-1]['attempt']:03d}"
-    return {'status': 'passed', 'destination': 'experimental_single_delivery', 'scope': 'experimental',
+    return {'status': 'passed', 'destination': ('formal_candidate_single_delivery'
+                                                  if report['scope'] == 'formal_candidate'
+                                                  else 'experimental_single_delivery'), 'scope': report['scope'],
             'formal_eligible': False, 'submission_enabled': False,
             'files': {name: str(final / name) for name in ('manuscript.md', 'intake.json', 'quality_review.json')}}

@@ -66,7 +66,7 @@ def dispatch(area, label, instruction, inputs, *, reviewer=False):
 
 
 def resume(work, folder, prior_review):
-    manifest = run_mode.verified_run(work)
+    manifest = run_mode.research_run(work)
     run_mode.writing_policy(manifest)
     area = work / "autonomous_writing"
     area.mkdir(exist_ok=True)
@@ -276,6 +276,18 @@ def resume(work, folder, prior_review):
     write(matrix_path, current)
     context.update(matrix=current, literature=load(work / "merged_literature.json"),
                    theories=load(work / "initial/theories.json"))
+    progressive = load(work / "staged_topic.json").get("literature_tracks")
+    structure_instruction = (
+        "Organize chapters after analyzing the matrix. Each chapter has id,title,task,question,prior_understanding,"
+        "argument,evidence_use,bridge,sections; assign dimension_ids to empirical chapters and use id conclusion "
+        "for the conclusion. Sections also require question,prior_understanding,bridge. Supply core_readings keyed by "
+        "article_id with question,explanation,finding,conditions,boundary,theoretical_relationship,use. "
+        "Add review_paths with question,explanation,open_question,source_ids. Repeat each open_question as the next "
+        "question. Supply review_synthesis after all paths. Derive dimensions from theory; use analyzed data for findings. "
+        if progressive else
+        "Chapters in order problem,framework,case,each framework dimension ID,conclusion. "
+        "Each chapter has id,task,bridge,sections. "
+    )
     packet, review = None, None
     for revision in range(3):
         if revision and spent == 2:
@@ -284,12 +296,14 @@ def resume(work, folder, prior_review):
                           "Create or revise a detailed paragraph-level writing PLAN, not a full paper. Output JSON only. "
                           "Include answer_strategy; sources mapping evidence IDs to kind (theory/literature/empirical), "
                           "label and locator; framework fields prior_explanation,gap,theory_choice,deduction,increment,integration; "
-                          "case fields background,selection,materials,method; chapters in order problem,framework,case, "
-                          "each framework dimension ID,conclusion. Each chapter has id,task,bridge,sections. Each section has "
+                          "case fields background,selection,materials,method. " + structure_instruction +
+                          "Each section has "
                           "title,task,argument,evidence_use,source_ids and paragraphs (nonempty array of distinct paragraph tasks). "
                           "Each analytic chapter uses theory and empirical sources. Preserve uncertain findings and evidence limits.",
                           {**context, "previous_plan": packet, "review": review, "remaining_revisions": 2 - spent})
         packet = answer["answer"]
+        if progressive:
+            packet["plan_contract"] = "progressive"
         packet.update(question_binding=contract, core_question=contract["core_question"],
                       specific_question=contract["specific_question"], method=contract["method"],
                       analysis_matrix=str(matrix_path.relative_to(work)))
@@ -311,7 +325,7 @@ def resume(work, folder, prior_review):
             spent += 1
         record = dispatch(area, f"plan_review_{revision}",
                           "Independently review this paragraph-level plan against the actual design and evidence. "
-                          "Check logical progression, source traceability and inference limits. Return JSON only: "
+                          "Check theoretical progression, theory-to-evidence links, section handoffs, traceability and inference limits. Return JSON only: "
                           "decision (pass/conditional_pass/revise/stop), reason and concrete changes if needed.",
                           {**context, "plan": plan.read_text(encoding="utf-8"), "plan_sha256": file_hash(plan)}, reviewer=True)
         review = record["answer"]
@@ -329,10 +343,14 @@ def resume(work, folder, prior_review):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run_id")
+    parser.add_argument("--mode", choices=("dev", "formal"), default="dev")
     parser.add_argument("--attempt", default="attempt_001")
     args = parser.parse_args()
-    work = (run_mode.RUNS / args.run_id).resolve()
-    run_mode.verified_run(work)
+    root = run_mode.RUNS if args.mode == "dev" else Path(__file__).resolve().parents[1] / "runs_candidate"
+    work = (root / args.run_id).resolve()
+    if work.parent != root.resolve():
+        raise ValueError("Run escapes its namespace")
+    run_mode.research_run(work)
     with job_lock(work):
         status = work / "autonomous_writing_status.json"
         try:

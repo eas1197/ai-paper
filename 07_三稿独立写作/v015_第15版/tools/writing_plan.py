@@ -8,7 +8,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "00_项目控制/v007_第7版/tools"))
-from run_mode import digest, load, verified_run, write, writing_policy
+from run_mode import digest, load, research_run, write, writing_policy
 sys.path.insert(0, str(ROOT / "00_项目控制/v009_第9版/tools"))
 from question_binding import binding
 
@@ -32,8 +32,8 @@ CASE_FIELDS = {"background": "案例背景", "selection": "案例选择",
 SUBSTANTIVE_REVIEW_QUESTIONS = [
     "1. 全文是否围绕同一个核心问题推进？",
     "2. 各章节之间是否具有真实的逻辑承接？",
-    "3. 文献综述是否形成解释路径，而非文献罗列？",
-    "4. 本文理论框架是否具有明确的解释增量？",
+    "3. 前一视角的未解问题是否引出后一视角，全部讨论后的统一评述是否支撑框架推导？",
+    "4. 理论是否推导出有增量的分析维度，各维度与相应经验依据、反例及边界是否对应？",
     "5. 定性案例是否同时具有叙事完整性和分析价值？",
     "6. 段落是否存在重复论证、机械衔接或防御性表达？",
     "7. 摘要和结论是否准确回应研究发现？",
@@ -44,7 +44,7 @@ REVIEW_CRITERIA = [
     "各章和各节承担可执行的论证任务，材料定位可回查，且严格区分章节功能（不提前越位）。",
     "证据范围与计划提出的主张相符，跨章节及段落内部形成真实递进承接（任意调换两章顺序将破坏论证推进）。",
     "文献综述按解释路径层层递进、每篇文献承担明确论证功能并原则上置于最关键位置只出现一次。",
-    "定性维度由理论推演并交代相对已有解释的增量，每节聚焦主要案例保持叙事完整性，先完整交代关键事件再展开解释，结论凝练为总起段加若干简短结论及解释段。",
+    "定性维度由理论推演并交代相对已有解释的增量，按经验比较结果组织章节，完整交代相关事件后展开解释，结论凝练为总起段加若干简短结论及解释段。",
     "定量方案遵循本项目的正式设计及结果口径，写作方案的结构检查不构成正式稿件验收。",
 ]
 
@@ -76,6 +76,37 @@ def qualitative_order(packet):
     return order, titles
 
 
+READING_FIELDS = ("question", "explanation", "finding", "conditions", "boundary",
+                  "theoretical_relationship", "use")
+TASK_FIELDS = {"question": "研究问题", "prior_understanding": "前置认识", "argument": "论证",
+               "evidence_use": "经验依据及用途", "bridge": "下节承接"}
+
+
+def progressive_review(packet, sources):
+    readings = packet["core_readings"]
+    if not readings or set(readings) != {key for key, row in sources.items() if row["kind"] == "literature"}:
+        raise ValueError("Supply a reading note for each core literature source")
+    for key, note in readings.items():
+        for field in READING_FIELDS:
+            prose(note.get(field), f"{key}: {field}")
+    paths = packet["review_paths"]
+    if not paths:
+        raise ValueError("Supply the literature explanation path")
+    covered = set()
+    for index, path in enumerate(paths):
+        for field in ("question", "explanation", "open_question"):
+            prose(path.get(field), field)
+        if index and path["question"] != paths[index - 1]["open_question"]:
+            raise ValueError("The next explanation must start from the preceding open question")
+        ids = path["source_ids"]
+        if not ids or not set(ids) <= readings.keys():
+            raise ValueError("Explanation paths must cite the core readings")
+        covered.update(ids)
+    if covered != readings.keys():
+        raise ValueError("Each core reading must contribute to an explanation path")
+    return prose(packet.get("review_synthesis"), "review synthesis after all paths")
+
+
 def render(packet):
     method = packet["method"]
     if method not in {*QUALITATIVE, "quantitative"}:
@@ -94,14 +125,37 @@ def render(packet):
     if not chapters or len(order) != len(set(order)):
         raise ValueError("A complete plan needs distinct chapters")
     lines = ["# 论文写作方案", "", f"**核心问题** {core}", f"**回答路径** {synthesis}", ""]
+    progressive = packet.get("plan_contract") == "progressive"
+    if progressive:
+        if order[-1] != "conclusion":
+            raise ValueError("Identify the closing argument as conclusion")
+        synthesis = progressive_review(packet, sources)
+        lines.extend(["## 文献解释路径", ""])
+        for path in packet["review_paths"]:
+            lines += [f"- {path['question']}。{path['explanation']}（{'、'.join(path['source_ids'])}）",
+                      f"  待回答问题：{path['open_question']}"]
+        lines += ["", f"**统一评述** {synthesis}", ""]
     titles = {}
     analytic = set()
     if method in QUALITATIVE:
         required, titles = qualitative_order(packet)
-        if order != required:
+        if not progressive and order != required:
             raise ValueError("Qualitative chapters must match the framework dimensions in order")
         framework = packet["framework"]
         analytic = {row["id"] for row in framework["dimensions"]}
+        if progressive:
+            analytic = set()
+            dimensions = {row["id"] for row in framework["dimensions"]}
+            covered = set()
+            for chapter in chapters:
+                assigned = chapter.get("dimension_ids", [])
+                if not set(assigned) <= dimensions:
+                    raise ValueError("Chapters must reference analyzed dimensions")
+                if assigned:
+                    analytic.add(chapter["id"])
+                    covered.update(assigned)
+            if covered != dimensions:
+                raise ValueError("The plan must account for each analyzed dimension")
         lines.extend(["## 分析框架的形成", ""])
         lines.extend(f"- **{label}** {framework[key]}" for key, label in FRAMEWORK_FIELDS.items())
         lines.extend(f"- **{row['title']}** {row['deduction']}" for row in framework["dimensions"])
@@ -111,9 +165,13 @@ def render(packet):
     lines.extend(["## 正文章节及分节任务", ""])
     for chapter in chapters:
         key = chapter["id"]
-        title = titles[key] if key in titles else prose(chapter.get("title"), "chapter title")
+        title = titles[key] if key in titles and not progressive else prose(chapter.get("title"), "chapter title")
         lines.extend([f"### {title}", "", f"**章节任务** {prose(chapter.get('task'), title)}",
                       f"**章节衔接** {prose(chapter.get('bridge'), title)}", ""])
+        if progressive:
+            lines.extend(f"**{label}** {prose(chapter.get(field), title)}"
+                         for field, label in TASK_FIELDS.items() if field != "bridge")
+            lines.append("")
         sections = chapter["sections"]
         if not isinstance(sections, list) or not sections:
             raise ValueError(f"{title} requires section-level tasks")
@@ -129,6 +187,10 @@ def render(packet):
                           f"- **拟论证** {prose(section.get('argument'), section_title)}",
                           f"- **材料与用途** {prose(section.get('evidence_use'), section_title)}"
                           f"（{ '、'.join(refs) }）", ""])
+            if progressive:
+                lines.extend(f"- **{TASK_FIELDS[field]}** {prose(section.get(field), section_title)}"
+                             for field in ("question", "prior_understanding", "bridge"))
+                lines.append("")
             if "paragraphs" in section:
                 paragraphs = section["paragraphs"]
                 if not isinstance(paragraphs, list) or not paragraphs:
@@ -182,6 +244,26 @@ def produce(work, packet, manifest, *, output=None):
                 or frozen_framework["core_question"] != packet["core_question"]
                 or frozen_framework["core_concept"] != packet["framework"].get("core_concept")):
             raise ValueError("Analysis matrix and writing framework differ")
+    if packet.get("plan_contract") == "progressive" and packet["method"] in QUALITATIVE:
+        if not matrix_path or not question_binding:
+            raise ValueError("Progressive qualitative planning requires the bound analysis matrix")
+        by_dimension = {row["dimension_id"]: {ref["material_id"] for ref in row["evidence"]
+                                             if ref["relation"] != "context"}
+                        for row in matrix["rows"]}
+        for chapter in packet["chapters"]:
+            citations = {ref for section in chapter["sections"] for ref in section["source_ids"]}
+            for dimension in chapter.get("dimension_ids", []):
+                evidence = by_dimension.get(dimension, set())
+                if evidence and not citations & evidence:
+                    raise ValueError("An analyzed dimension needs its own matrix evidence in the plan")
+        known_materials = {row["material_id"] for row in load(
+            matrix_path.parent / "material_receipt.json")["materials"]}
+        if any(key not in known_materials for key, source in packet["sources"].items()
+               if source["kind"] == "empirical"):
+            raise ValueError("The plan references empirical sources outside the receipt")
+        literature = {row["article_id"] for row in load(work / "merged_literature.json")["rows"]}
+        if not set(packet["core_readings"]) <= literature:
+            raise ValueError("Core reading notes must bind verified literature IDs")
     text = render(packet)
     mode = writing_policy(manifest)["deliverable"]
     output = output or work / "writing"
@@ -189,7 +271,7 @@ def produce(work, packet, manifest, *, output=None):
     plan = output / "论文写作方案.md"
     plan.write_text(text, encoding="utf-8")
     write(output / "writing_plan_review_request.json", {
-        "run_id": manifest["run_id"], "run_mode": "dev", "formal_eligible": False,
+        "run_id": manifest["run_id"], "run_mode": manifest.get("run_mode", "dev"), "formal_eligible": False,
         "method": packet["method"], "requested_deliverable": mode, "status": "plan_prepared",
         "input_sha256": digest(packet), "plan_sha256": hashlib.sha256(plan.read_bytes()).hexdigest(),
         "topic_sha256": hashlib.sha256(frozen_path.read_bytes()).hexdigest() if frozen_path.is_file() else None,
@@ -198,7 +280,9 @@ def produce(work, packet, manifest, *, output=None):
         "substantive_review_questions": SUBSTANTIVE_REVIEW_QUESTIONS,
         "review_status": "pending",
         "question_binding": question_binding,
-        "full_draft_entry": ("existing_quantitative_with_upstream_gates"
+        "full_draft_entry": ("formal_candidate_with_upstream_gates"
+                             if manifest.get("run_mode") == "formal"
+                             else "existing_quantitative_with_upstream_gates"
                              if mode == "full" and packet["method"] == "quantitative"
                              else "planned" if mode == "full" else "not_requested"),
     })
@@ -207,10 +291,10 @@ def produce(work, packet, manifest, *, output=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dev-run", required=True, type=Path)
+    parser.add_argument("--dev-run", "--run", required=True, type=Path)
     parser.add_argument("--input", required=True, type=Path)
     args = parser.parse_args()
-    manifest = verified_run(args.dev_run)
+    manifest = research_run(args.dev_run)
     print(produce(args.dev_run, load(args.input), manifest))
 
 

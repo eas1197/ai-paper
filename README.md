@@ -147,10 +147,10 @@ python socioweave.py incubate --topic "教育与阶层" --paradigm quant
 python socioweave.py topic init demo_001 --mode dev --research-route B --review-policy light --theme "教育与阶层" --full-paper
 
 # 正式候选模式（5+35）
-python socioweave.py topic init formal_001 --mode formal --research-route B --review-policy light --theme "教育与阶层"
+python socioweave.py topic init formal_001 --mode formal --theme "教育与阶层"
 ```
 
-正式候选运行的后续 topic 命令也须指定 `--mode formal`。注意：`--full-paper` 仅用于实验模式，不会自动提高文献数量。正式候选的 35 篇补查规则已实现；当前 V14 定性写作入口仍限于实验级运行，正式规模的完整论文交付尚待端到端验收。
+正式候选运行的后续 topic 命令也须指定 `--mode formal`。注意：`--full-paper` 仅用于实验模式，不会自动提高文献数量。中文七刊与英文两刊分别记账。初查中文 3 篇、英文 2 篇，正式补查中文 22 篇、英文 13 篇，实验补查中文 3 篇、英文 2 篇。正式候选使用标准审查，真实端到端验收见[研究与写作交接](docs/v6.0/RESEARCH_WRITING_HANDOFF.md)。
 
 ### 全流程调度命令示例
 
