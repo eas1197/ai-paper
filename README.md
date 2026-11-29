@@ -77,6 +77,27 @@ python socioweave.py audit
 python socioweave.py incubate --topic "教育与阶层" --paradigm quant
 ```
 
+### 两种研究运行模式
+
+系统按研究运行模式设置文献检索规模，均沿用相同的证据真实性、相关性与去重要求。
+
+| 模式 | 启动参数 | 文献初查 | 文献补查 | 合并去重目标 |
+| --- | --- | ---: | ---: | ---: |
+| 实验模式 | `--mode dev`（默认） | 5 篇 | 5 篇 | 10 篇 |
+| 正式候选模式 | `--mode formal` | 5 篇 | 35 篇 | 40 篇 |
+
+实验模式用于快速验证研究流程；正式候选模式用于正式规模的文献核验与研究设计。35 篇是补查目标，不包含此前已通过核验的 5 篇初查文献。数量达标不等于学术审查通过。
+
+```bash
+# 实验模式（5+5）：可显式要求完整实验论文
+python socioweave.py topic init demo_001 --mode dev --research-route B --review-policy light --theme "教育与阶层" --full-paper
+
+# 正式候选模式（5+35）
+python socioweave.py topic init formal_001 --mode formal --research-route B --review-policy light --theme "教育与阶层"
+```
+
+正式候选运行的后续 topic 命令也须指定 `--mode formal`。注意：`--full-paper` 仅用于实验模式，不会自动提高文献数量。正式候选的 35 篇补查规则已实现；当前 V14 定性写作入口仍限于实验级运行，正式规模的完整论文交付尚待端到端验收。
+
 ### 全流程调度命令示例
 
 ```bash
