@@ -11,10 +11,37 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import research_experiment
 import staged_topic
-from question_binding import binding
+from question_binding import binding, theory_content, theory_review_request
 from staged_topic import (ROOT, digest, evidence_hash, init, load, prepare,
                           record_research, write)
 
+
+
+class TheoryReviewContextTest(unittest.TestCase):
+    def test_request_includes_exact_literature_and_theory_records(self):
+        with tempfile.TemporaryDirectory(dir=ROOT) as folder:
+            work = Path(folder)
+            (work / "initial").mkdir()
+            literature = {"rows": [{"article_id": "A", "abstract": "A limited empirical result"}]}
+            theories = [{"theory_id": "T", "locator": "Chapter 2", "claim": "An applicable proposition"}]
+            framework = {"core_readings": {"A": {"claims": [{"claim": "Result", "locator": "Abstract"}]}}}
+            write(work / "merged_literature.json", literature)
+            write(work / "initial/theories.json", theories)
+            original = theory_review_request(work, framework)
+            self.assertEqual(original["framework"], framework)
+            self.assertEqual(original["literature"], literature)
+            self.assertEqual(original["theories"], theories)
+            theories[0]["locator"] = "Chapter 3"
+            write(work / "initial/theories.json", theories)
+            self.assertNotEqual(theory_review_request(work, framework)["theories_sha256"],
+                                original["theories_sha256"])
+
+    def test_material_request_edit_preserves_theory_but_proposition_edit_does_not(self):
+        original = {"dimensions": [{"id": "D", "proposition": "Conditional", "needed_material": "Event A"}]}
+        evidence_edit = {"dimensions": [dict(original["dimensions"][0], needed_material="Event B")]}
+        theory_edit = {"dimensions": [dict(original["dimensions"][0], proposition="Universal")]}
+        self.assertEqual(theory_content(original), theory_content(evidence_edit))
+        self.assertNotEqual(theory_content(original), theory_content(theory_edit))
 
 def _sample_research_packet(work: Path):
     events_path = work / "critique_events.jsonl"

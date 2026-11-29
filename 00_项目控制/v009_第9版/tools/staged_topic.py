@@ -903,7 +903,7 @@ def prepare(work, state):
             tracks = {key: dict(row, deficit=row["target"]) for key, row in tracks.items()}
         history = load(checkpoint)["batches"] if checkpoint.exists() else []
         selected = next_track(tracks, history)
-        return {"status": status, "tracks": tracks, "next_track": selected or ("zh" if status == "initial" else None),
+        return {"status": status, "tracks": tracks, "next_track": selected,
                 "journals": {"zh": POLICY["journals"][:-2], "en": POLICY["journals"][-2:]},
                 "initial_requires_theory": status == "initial"}
     final = status == "final_review" or state.get("review_phase") == "final"

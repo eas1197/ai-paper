@@ -14,7 +14,7 @@ python socioweave.py topic research REAL_ID --mode formal --report research_pack
 
 后续按阶段分轨交入真实快照。正式 B 轻审沿用自主探索和三问入口，最终裁决另须满足标准社会学评审、学术价值和可行性条件。国际或跨国题可在初始化加 `--literature-allocation allocation.json`，文件形如 `{"reason":"场域及学术理由","initial":{"zh":2,"en":3},"supplemental":{"zh":17,"en":18}}`。默认国内配额保持不变。
 
-初步可行性材料可以按原流程取得。正式定向采集在 `--conversion conversion.json --framework framework.json` 基础上加 `--theory-review REVIEW_DIR`。框架使用 `core_readings`、`review_paths`、`review_synthesis`，维度除旧字段外需 `theory_source_ids`、`conditions`、`intermediate_reasoning`、`observable`、`counterevidence`。阅读记录中的关键正文判断应使用 `claims` 记录 `claim`、`kind`、`locator`、`requires_fulltext`、`reading`。独立审查凭证采用原外部提供方收据，角色为 `theory_review`。请求 JSON 绑定 `framework` 和 `literature_sha256`，响应至少有 `decision` 和 `reason`。请在成熟判断后提交 `pass`，保留原请求、响应及文件哈希。
+初步可行性材料可以按原流程取得。正式定向采集在 `--conversion conversion.json --framework framework.json` 基础上加 `--theory-review REVIEW_DIR`。框架使用 `core_readings`、`review_paths`、`review_synthesis`，维度除旧字段外需 `theory_source_ids`、`conditions`、`intermediate_reasoning`、`observable`、`counterevidence`。阅读记录中的关键正文判断应使用 `claims` 记录 `claim`、`kind`、`locator`、`requires_fulltext`、`reading`。独立审查凭证采用原外部提供方收据，角色为 `theory_review`。请求 JSON 采用 `question_binding.theory_review_request` 的契约，包含完整 `framework`、`literature`、`theories` 及两份来源的哈希，响应至少有 `decision` 和 `reason`。请在成熟判断后提交 `pass`，保留原请求、响应及文件哈希。
 
 `resume_writing.py` 生成 `progressive_v2` 方案，独审请求包含完整方案 JSON 与其哈希、文献记录、经验矩阵与渲染稿。V14 初稿默认逐章调用并合成，随后执行全文门禁和独立审查。独立审查须看分章上下文、并列尺度、段落论证及证据分配。真实失败须停在对应阶段，保留已形成的调用与失效原因。
 

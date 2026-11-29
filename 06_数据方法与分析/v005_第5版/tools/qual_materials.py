@@ -139,6 +139,10 @@ def main():
                     or not isinstance(revision.get("reason"), str) or not revision["reason"].strip()
                     or revised.get("core_question") != framework["core_question"]):
                 raise ValueError("Bind the revision to the source framework and explain the material-led change")
+            if load(args.dev_run / "staged_topic.json").get("literature_tracks"):
+                from question_binding import theory_content
+                if theory_content(revised) != theory_content(framework):
+                    raise ValueError("Substantive theory revision requires a newly reviewed framework and collection attempt")
             suffix = f"_{digest(revised)[:12]}"
             result = analysis_matrix(revised, dict(receipt, framework_sha256=digest(revised)), load(args.matrix))
             result.update(prior_framework_sha256=digest(framework), revision_reason=revision["reason"],
@@ -169,9 +173,10 @@ def main():
             if not args.theory_review:
                 parser.error("Directed collection requires --theory-review")
             from provider_receipts import external_receipt
+            from question_binding import theory_review_request
             record, request, response = external_receipt(args.theory_review, "theory_review")
             judgment = load(response)
-            if (load(request) != {"framework": framework, "literature_sha256": digest(literature)}
+            if (load(request) != theory_review_request(args.dev_run, framework)
                     or judgment.get("decision") != "pass" or not str(judgment.get("reason", "")).strip()
                     or record["invocation_id"] in {item["invocation_id"] for item in topic["history"]}):
                 raise ValueError("Theory review must independently bind the framework and literature")

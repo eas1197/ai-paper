@@ -108,6 +108,14 @@ class WritingPlanTest(unittest.TestCase):
                                         "source_ids": ["A"], "argument_units": [unit]}])
         literature = {"rows": [{"article_id": "A"}]}
         module.validate_theory_basis(framework, literature, [])
+        claims = note.pop("claims")
+        for invalid_claims in (None, [], ["Unsupported assertion"]):
+            with self.subTest(claims=invalid_claims):
+                if invalid_claims is not None:
+                    note["claims"] = invalid_claims
+                with self.assertRaisesRegex(ValueError, "evidence-backed claims"):
+                    module.validate_theory_basis(framework, literature, [])
+        note["claims"] = claims
         dimension["finding"] = "Premature finding"
         with self.assertRaisesRegex(ValueError, "leave findings"):
             module.validate_theory_basis(framework, literature, [])

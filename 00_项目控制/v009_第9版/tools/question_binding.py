@@ -16,6 +16,22 @@ def evidence_digest(value):
                                      separators=(",", ":")).encode()).hexdigest()
 
 
+def theory_review_request(work, framework):
+    """Describe the exact framework and source material submitted for review."""
+    literature = load(work / "merged_literature.json")
+    theories = load(work / "initial/theories.json")
+    return {"framework": framework, "literature": literature, "theories": theories,
+            "literature_sha256": evidence_digest(literature), "theories_sha256": evidence_digest(theories)}
+
+
+def theory_content(framework):
+    """Exclude the evidence request wording from the substantive theory comparison."""
+    return dict(framework, dimensions=[
+        {key: value for key, value in dimension.items() if key != "needed_material"}
+        for dimension in framework["dimensions"]
+    ])
+
+
 def artifact_lineage(work, directory):
     """Expose hash encodings and immutable paths to a reviewer without browser calls."""
     history = []
@@ -53,8 +69,7 @@ def binding(work, directory):
         theory_directory = directory / "theory_review"
         review_record, request, response = external_receipt(theory_directory, "theory_review")
         if (receipt.get("theory_review_sha256") != file_hash(theory_directory / "provider_receipt.json")
-                or load(request) != {"framework": framework, "literature_sha256":
-                                    evidence_digest(load(work / "merged_literature.json"))}
+                or load(request) != theory_review_request(work, framework)
                 or load(response).get("decision") != "pass"
                 or review_record["invocation_id"] in {item["invocation_id"] for item in state["history"]}):
             raise ValueError("Frozen theory review differs from the pre-collection framework")
@@ -64,6 +79,8 @@ def binding(work, directory):
                 or file_hash(parent / "material_receipt.json") != receipt["parent_receipt_sha256"]):
             raise ValueError("Parent material receipt changed")
         binding(work, parent)
+        if theory_content(framework) != theory_content(load(parent / "framework.json")):
+            raise ValueError("A material-only amendment cannot change theory; obtain a new review and collection")
         earlier = load(parent / "material_receipt.json")
         prior_rows = {row["material_id"]: row for row in earlier["materials"]}
         active = {row["material_id"]: row for row in receipt["materials"]}

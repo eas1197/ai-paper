@@ -65,6 +65,7 @@ def receive(task, draft):
     dimensions = {r['dimension_id']: r for r in task['matrix']['rows']}
     claims = draft.get('claims', [])
     used, ids, covered, empirical_sections = set(), set(), set(), set()
+    chapter_coverage = {}
     for claim in claims:
         ident, heading, anchor = claim['claim_id'], claim['section'], claim['text']
         source_ids = claim.get('source_ids', [])
@@ -93,6 +94,12 @@ def receive(task, draft):
             else:
                 covered.add(dim)
                 empirical_sections.add(heading)
+                chapter_coverage.setdefault(heading, set()).add(dim)
+    reportable = {identifier for identifier, row in dimensions.items() if row["status"] == "tentative"}
+    for heading, assigned in assigned_dimensions.items():
+        missing = (assigned & reportable) - chapter_coverage.get(heading, set())
+        if missing:
+            errors.append(f"{heading} 未覆盖分配的经验维度：{'、'.join(sorted(missing))}")
     if not refs or used != set(refmap):
         errors.append('正文引文与参考文献须逐条对应')
     empirical = {'摘要', '五、经验发现', '六、讨论与结论'}

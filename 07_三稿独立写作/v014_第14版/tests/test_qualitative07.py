@@ -57,6 +57,15 @@ class IntakeTest(unittest.TestCase):
         draft["pack_id"] = value_hash(task)
         draft["manuscript"] = draft["manuscript"].replace("### 分节\n", "### 分节\n\n独立段落。\n\n")
         self.assertEqual(qual.receive(task, draft)["status"], "needs_review")
+        task["matrix"]["rows"].append(dict(task["matrix"]["rows"][0], dimension_id="D2"))
+        task["sections"][4]["dimension_ids"].append("D2")
+        draft["claims"].append(dict(draft["claims"][0], claim_id="summary-D2", dimension_id="D2"))
+        draft["pack_id"] = value_hash(task)
+        self.assertTrue(any("未覆盖分配的经验维度：D2" in error for error in qual.receive(task, draft)["errors"]))
+        task["matrix"]["rows"][-1]["status"] = "unresolved"
+        draft["claims"].pop()
+        draft["pack_id"] = value_hash(task)
+        self.assertEqual(qual.receive(task, draft)["status"], "needs_review")
         task["sections"][4]["dimension_ids"] = ["D2"]
         draft["pack_id"] = value_hash(task)
         self.assertTrue(any("未分配" in error for error in qual.receive(task, draft)["errors"]))

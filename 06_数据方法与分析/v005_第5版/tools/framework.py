@@ -32,7 +32,7 @@ def validate_framework(framework):
 def validate_theory_basis(framework, literature, theories):
     """Check the evidence contract before directed collection."""
     validate_framework(framework)
-    readings = framework["core_readings"]
+    readings = framework.get("core_readings")
     if not isinstance(readings, dict) or not readings:
         raise ValueError("Document core readings before directed collection")
     known = {row["article_id"] for row in literature["rows"]}
@@ -41,7 +41,10 @@ def validate_theory_basis(framework, literature, theories):
             raise ValueError("Core reading must identify a verified article")
         require_text(note, ("question", "explanation", "finding", "conditions", "boundary",
                             "theoretical_relationship", "use"))
-        for claim in note.get("claims", []):
+        claims = note.get("claims")
+        if not isinstance(claims, list) or not claims or any(not isinstance(claim, dict) for claim in claims):
+            raise ValueError("A core reading must include evidence-backed claims")
+        for claim in claims:
             require_text(claim, ("claim", "locator"))
             if claim.get("kind") not in {"source", "synthesis", "inference"}:
                 raise ValueError("Distinguish source claims, synthesis and inference")
