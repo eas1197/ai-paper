@@ -29,18 +29,57 @@
 ## 系统架构
 
 ```mermaid
-flowchart LR
-    A[期刊结构与学术语言底座<br/>01–03 模块] --> B[自主选题与研究设计<br/>00 / 04 / 05 模块]
-    B --> C[文献与现实资料采集<br/>04 / 11 模块]
-    C --> D{方法分流<br/>06 模块}
-    D -->|定量实证| E1[微观调查数据统计分析]
-    D -->|质性研究| E2[定性材料编码与证据矩阵]
-    E1 --> F[论文自动起草与复核<br/>07 / 08 模块]
-    E2 --> F
-    F --> G[规范论文成稿 DOCX<br/>& 期刊投稿适配 09 模块]
+flowchart TD
+    BASE["公共知识底座 01–03｜期刊库、文章结构、学术语言"]
+    A["现实观察与自主选题 00 / 05"]
+    B["文献检索与理论深化 04 / 11"]
+    C{"学术价值与材料可行性审查"}
+    D["S08 研究设计冻结"]
+    R["补证、返修或保留待研究"]
+    E{"06 研究方法分流"}
+    Q["定量研究｜数据处理、统计建模、稳健性分析"]
+    T["定性研究｜材料核验、编码、经验矩阵"]
+    W["07 V15 写作规划与 V14 正文生成"]
+    V{"独立质量复核"}
+    S["08 多稿评审与优选（可选）"]
+    F["论文交付｜规范文稿、证据台账与 DOCX"]
+    P["09 期刊投稿适配（可选）"]
+
+    BASE -.研究范式.-> A
+    A --> B --> C
+    C -->|通过| D --> E
+    C -->|待核或返修| R
+    R -.继续深化.-> B
+    E -->|定量| Q
+    E -->|定性| T
+    Q --> W
+    T --> W
+    BASE -.结构与语言规则.-> W
+    W --> V
+    V -->|修改| W
+    V -->|单稿通过| F
+    V -->|多稿模式| S --> F
+    F -.按需启用.-> P
+
+    classDef resource fill:#ede9fe,stroke:#8b5cf6,color:#312e81
+    classDef research fill:#e0f2fe,stroke:#0284c7,color:#0c4a6e
+    classDef gate fill:#fef3c7,stroke:#d97706,color:#78350f
+    classDef analysis fill:#dcfce7,stroke:#16a34a,color:#14532d
+    classDef writing fill:#e0e7ff,stroke:#6366f1,color:#312e81
+    classDef delivery fill:#d1fae5,stroke:#059669,color:#064e3b
+    classDef optional fill:#f1f5f9,stroke:#94a3b8,color:#334155,stroke-dasharray:5 3
+
+    class BASE resource
+    class A,B,D research
+    class C,E,V gate
+    class Q,T analysis
+    class W writing
+    class F delivery
+    class R,S,P optional
 ```
 
-全流程由 `00_项目控制` 统一调度，通过 `10_共享证据与契约` 中的 33 张标准数据契约表连接上下游阶段，支持断点续跑与结果复现。
+**架构原则：** 01–03 模块构成可反复复用的公共知识底座；每篇研究独立完成选题、文献、设计与分析。6.0C 是冻结前的可选轻审策略，S08 之后进入相应研究方法和 V14/V15 写作流程。全流程由 00 项目控制统一调度，10 共享证据与契约提供 33 张标准数据契约表及 SHA-256 证据追踪；12 参考项目与迁移提供配套支持。未通过门禁的研究不强行进入论文交付。
+
 
 ---
 
