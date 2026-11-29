@@ -468,6 +468,11 @@ def validate_delivery(work):
     task = load(work / 'writing_task.json')
     if report['pack_id'] != value_hash(task) or verify_locks(task['input_files'] + report['output_files']):
         raise ValueError('定性论文证据或产物已变化')
+    if task.get("reviewed_writing_plan", {}).get("plan_contract") == "progressive_v2" and task.get("analysis_directory"):
+        from question_binding import require_current_theory
+
+        directory = Path(task["analysis_directory"])
+        require_current_theory(directory.parent.parent, directory)
     if report['status'] != 'passed':
         return report
     if not report['history'] or report['history'][-1].get('review') != 'accepted':

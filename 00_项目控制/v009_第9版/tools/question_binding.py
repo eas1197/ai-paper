@@ -57,6 +57,23 @@ def artifact_lineage(work, directory):
         directory = directory.parent / predecessor
 
 
+def require_current_theory(work, directory):
+    """Reject a writing input superseded by a newer independently reviewed theory."""
+    ancestors = set()
+    source = directory
+    while True:
+        ancestors.add(source.name)
+        parent = load(source / "material_receipt.json").get("parent_attempt")
+        if not parent:
+            break
+        source = source.parent / parent
+    for path in directory.parent.glob("attempt_*/material_receipt.json"):
+        receipt = load(path)
+        if receipt.get("revises_attempt") in ancestors:
+            binding(work, path.parent)
+            raise ValueError("An independently reviewed theory revision supersedes this writing input")
+
+
 def binding(work, directory):
     work, directory = Path(work).resolve(), Path(directory).resolve()
     if directory.parent != work / "qualitative_framework":

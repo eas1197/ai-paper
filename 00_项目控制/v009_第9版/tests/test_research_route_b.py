@@ -441,6 +441,10 @@ class LightReviewTest(unittest.TestCase):
             materials_cli("--matrix", finding_path, attempt="attempt_002")
             self.assertNotEqual(binding(work, directory)["framework_sha256"], original_binding["framework_sha256"])
             self.assertEqual(load(directory / "analysis_matrix.json")["framework_sha256"], digest(framework))
+            from question_binding import require_current_theory
+            with self.assertRaisesRegex(ValueError, "supersedes this writing input"):
+                require_current_theory(work, directory.with_name("attempt_001"))
+
             import resume_writing
             from writing_plan import CASE_FIELDS, FRAMEWORK_FIELDS
 

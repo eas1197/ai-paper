@@ -94,6 +94,8 @@ def reviewed_plan(run, status_file, locks):
     packet, review = load(packet_file), load(review_file)
     matrix = inside(run, packet["analysis_matrix"])
     contract = binding(run, matrix.parent)
+    from question_binding import require_current_theory
+    require_current_theory(run, matrix.parent)
     record = status["review"]
     spent = status["revisions"]
     if type(spent) is not int or not 0 <= spent <= 2:

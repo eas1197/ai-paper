@@ -8,7 +8,7 @@ import sys
 
 from staged_topic import ROOT, run_mode, job_lock
 from codex_literature import cli_environment, cli_executable, login_probe
-from question_binding import artifact_lineage, binding, evidence_digest, file_hash
+from question_binding import artifact_lineage, binding, evidence_digest, file_hash, require_current_theory
 from revision_routes import preflight, validate_routes
 
 sys.path.insert(0, str(ROOT / "06_数据方法与分析/v005_第5版/tools"))
@@ -78,6 +78,7 @@ def resume(work, folder, prior_review):
     manifest = run_mode.research_run(work)
     run_mode.writing_policy(manifest)
     contract = binding(work, folder)
+    require_current_theory(work, folder)
     framework, receipt = (load(folder / name) for name in ("framework.json", "material_receipt.json"))
     area = work / ("autonomous_writing_" + folder.name if receipt.get("revises_attempt") else "autonomous_writing")
     area.mkdir(exist_ok=True)
