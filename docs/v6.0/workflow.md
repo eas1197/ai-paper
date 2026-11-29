@@ -1,23 +1,47 @@
-# ai-paper 6.0 流程与分支说明
+# 6.0C 工作手册
 
-研究与写作
+统一入口为仓库根目录 `socioweave.py`；6.0C 使用现行 v009 研究引擎和 V14/V15 写作链，不增加平行控制器。
 
-6.0 只走 Codex 路径。原 3.x 负责选题、筛选和方法判定。两种研究方法各自完成分析，共用 main 的语言库和第七步写作。独立反诘和学术审查沿用原来调用另一个智能体的方式。
-
-| 环节 | 工作与交付 |
+| 阶段 | 交付与门禁 |
 | --- | --- |
-| 3.x 选题与初查 | 现实观察、事件核证、独立反诘、文献初查，提出候选研究问题。 |
-| 初审与设计审查 | 由独立智能体判断学术价值和研究增量，核查证据可得性与方法适配。定量不适用时评估定性。 |
-| 文献补查 | 学术初审与可行性通过后，围绕已明确的问题和设计补检，与初查合并去重。 |
-| 终审与 S08 | 独立复核问题、合并文献、理论及可行性。通过后冻结研究设计和方法，按原规则处理返修或归档。 |
-| 定量 | 获取与处理数据，使用 Stata 分析，交付样本、变量、结果表图及证据定位。 |
-| 定性 | 获取与整理材料，开展经验分析，交付经验矩阵、主要发现、反例及证据定位。 |
-| main 第七步 | 两路使用同一写作入口和 main 语言库。按方法生成写作任务，完成正文、独立审查、返修和复验。 |
+| 现实观察与选题孵化 | 可定位的真实线索、事件比较、独立反诘；定量与定性分轨；核心问题与具体设计分开 |
+| 文献初查与补查 | 原九刊真实来源核验、去重与理论对话；实验规模 5+5，正式候选按现行配置 |
+| 6.0C 轻审 | 一次独立三问审查：值得研究、材料可行、结论边界；保留真实报告与凭证 |
+| S08 | 只有原门禁通过才冻结问题、方法、设计及证据 |
+| 定量 / 定性 | 定量按既有 06/v004 统计契约；定性由 06/v005 采集、构造经验矩阵、独立复审 |
+| 写作 | V15 规划、V14 接收已验收分析成果；语言库、主张证据、正文检查与独立复核 |
+| 交付 | 只有满足实际门禁才导出正式合同允许的成果；候选、实验、正式状态分开 |
 
-现有 V14 的正式入口按定量证据检查，要求 G4–G6、模型结果和表图。接入定性时，由同一个第七步接收定性材料与经验矩阵，并按定性规则检查写作证据。S08 提供冻结设计与方法，写作仍需对应的分析产物和门禁证据。
+## 运行方式
 
-## 非 Codex 通用可追溯提供方适配（方案 B）
+离线体验请使用 README 中的 demo。真实运行需实际模型与联网取证权限，以下命令展示接口顺序，报告和批次文件必须来自真实执行，不能直接用示例文件冒充证据。
 
-在 100% 保留原有 Codex 原生路径兼容的前提下，已增加可替换的通用可追溯凭据层（`provider_receipts.py`、`codex_literature.py`、`staged_topic.py`、`qualitative07.py`、`stage07.py`、`s08_inputs07.py`）：
-- **文献采集（`external_snapshot_v1`）**：支持通过 `--external-batch` 导入外部抓取的网页/PDF 原文快照批次，强制核验 HTTPS 来源、文件 SHA-256 及摘要短摘在归档快照中的真实存在性，与原九刊去重和矩阵门禁完全一致。
-- **独立反诘与独立审查（`provider_receipt.json`）**：支持由隔离的独立子代理签发 `external_agent` 凭据，强制校对请求/响应 SHA-256 哈希锁并禁止 `invocation_id` 复用（防自审），与 V14 交付防篡改校验无缝衔接。
+```bash
+python socioweave.py topic init edu_study_001 --mode dev --research-route B --review-policy light --theme "教育与阶层" --full-paper
+python socioweave.py topic prepare edu_study_001
+python socioweave.py topic research edu_study_001 --report research_packet.json
+python socioweave.py topic initial edu_study_001 --external-batch initial_batch.json
+python socioweave.py topic supplemental edu_study_001 --external-batch supp_batch.json
+python socioweave.py topic prepare edu_study_001
+python socioweave.py topic review edu_study_001 --report light_review.json
+python socioweave.py topic status edu_study_001
+# 只有状态允许时：
+python socioweave.py topic s08 edu_study_001
+```
+
+外部快照批次需遵循 `external_snapshot_v1` 契约；Codex 原生路径仍由原入口支持。独立调用记录不能由同一生产会话自报替代。
+
+定性与定量各自保留原输入合同，参考对应命令帮助：
+
+```bash
+python socioweave.py qual --help
+python socioweave.py plan --help
+python socioweave.py write --help
+python socioweave.py validate validate
+```
+
+- `materials_pending`：继续核实材料或依原规则转换情境；不跳过冻结。
+- 预算、返修次数、审查状态及证据哈希须保留；技术测试不等同学术放行。
+- 公开数据须合法取得；不发布账号、私有材料及原始个案日志。
+
+[实测状态](README.md)

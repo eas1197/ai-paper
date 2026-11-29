@@ -156,6 +156,10 @@ def dispatch_module(name: str, extra_args: list[str]) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    # Forward all arguments unchanged, including leading options and --help.
+    if argv and argv[0] in MODULE_ENTRYPOINTS:
+        return dispatch_module(argv[0], argv[1:])
     parser = argparse.ArgumentParser(
         prog="socioweave.py",
         description="SocioWeave (社研经纬) — 全自动、可追溯的社会科学知识生产与论文写作引擎",

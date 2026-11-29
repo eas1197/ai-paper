@@ -1,0 +1,2 @@
+# Evidence and resource manifests lock exact file bytes. Preserve stored line endings.
+* -text

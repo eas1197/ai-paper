@@ -5,6 +5,8 @@
 .env.*
 !.env.example
 **/runs/
+**/runs_dev/
+**/runs_candidate/
 **/assets/fulltext/*
 **/assets/raw_data/*
 **/evidence_store/*
