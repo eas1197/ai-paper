@@ -1026,10 +1026,13 @@ def main():
         state = load(state_path)
         if state["policy_sha256"] != digest(POLICY) or state["mode"] != args.mode or state["run_id"] != args.run_id:
             raise ValueError("Staged policy or run identity changed")
-        if state.get("literature_allocation") is not None:
+        allocation = state.get("literature_allocation")
+        allocation_sha256 = None if allocation is None else run_mode.digest(allocation)
+        recorded_manifest = manifest if manifest is not None else load(work / "run_manifest.json")
+        if recorded_manifest.get("literature_allocation_sha256") != allocation_sha256:
+            raise ValueError("Literature allocation changed after initialization")
+        if allocation is not None and manifest is None:
             manifest = run_mode.research_run(work)
-            if manifest.get("literature_allocation_sha256") != run_mode.digest(state["literature_allocation"]):
-                raise ValueError("Literature allocation changed after initialization")
         light_review(work, state, manifest)
         result = None
         if args.command in ("initial", "supplemental"):

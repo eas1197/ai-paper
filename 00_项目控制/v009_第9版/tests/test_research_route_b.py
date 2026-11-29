@@ -443,6 +443,31 @@ class ResearchRouteBTest(unittest.TestCase):
                 self.assertEqual(staged_topic.track_allocation(state, "supplemental"), {"zh": 17, "en": 18})
                 self.assertFalse(manifest["formal_eligible"])
 
+    def test_formal_prepare_rejects_removed_or_changed_allocation(self):
+        with tempfile.TemporaryDirectory(dir=ROOT) as folder:
+            root = Path(folder)
+            allocation = {"reason": "Cross-national comparison", "initial": {"zh": 2, "en": 3},
+                          "supplemental": {"zh": 17, "en": 18}}
+            with patch.object(staged_topic, "VERSION", root / "v009_第9版"), patch.object(
+                    staged_topic.run_mode, "CONTROL", root / "v007_第7版"), patch.object(
+                    sys, "argv", ["staged_topic.py", "prepare", "formal_light", "--mode", "formal"]):
+                work = init("formal_light", "formal", "Comparison", research_route="B",
+                            review_policy="light", allocation=allocation)
+                state_path = work / "staged_topic.json"
+                state = load(state_path)
+                with redirect_stdout(StringIO()):
+                    staged_topic.main()
+                for tampered in (None, dict(allocation, reason="Altered reason")):
+                    with self.subTest(allocation=tampered):
+                        modified = dict(state)
+                        if tampered is None:
+                            del modified["literature_allocation"]
+                        else:
+                            modified["literature_allocation"] = tampered
+                        write(state_path, modified)
+                        with self.assertRaisesRegex(ValueError, "Literature allocation changed"):
+                            staged_topic.main()
+
     def test_record_research_handoff_and_tamper_detection(self):
         with tempfile.TemporaryDirectory(dir=ROOT) as folder:
             work = Path(folder)
