@@ -37,12 +37,12 @@ SUBSTANTIVE_REVIEW_QUESTIONS = [
     "5. 定性案例是否同时具有叙事完整性和分析价值？",
     "6. 段落是否存在重复论证、机械衔接或防御性表达？",
     "7. 摘要和结论是否准确回应研究发现？",
-    "8. 如果调换两个章节的顺序，文章的论证是否会受到影响？",
+    "8. 如果调换两个章节的顺序，先后依赖会受何影响？并列章是否共用比较尺度？",
 ]
 
 REVIEW_CRITERIA = [
     "各章和各节承担可执行的论证任务，材料定位可回查，且严格区分章节功能（不提前越位）。",
-    "证据范围与计划提出的主张相符，跨章节及段落内部形成真实递进承接（任意调换两章顺序将破坏论证推进）。",
+    "证据范围与计划提出的主张相符，跨章节及段落内部形成真实递进承接（检验有先后依赖的章节顺序及并列章节的共同尺度）。",
     "文献综述按解释路径层层递进、每篇文献承担明确论证功能并原则上置于最关键位置只出现一次。",
     "定性维度由理论推演并交代相对已有解释的增量，按经验比较结果组织章节，完整交代相关事件后展开解释，结论凝练为总起段加若干简短结论及解释段。",
     "定量方案遵循本项目的正式设计及结果口径，写作方案的结构检查不构成正式稿件验收。",
@@ -96,8 +96,22 @@ def progressive_review(packet, sources):
     for index, path in enumerate(paths):
         for field in ("question", "explanation", "open_question"):
             prose(path.get(field), field)
-        if index and path["question"] != paths[index - 1]["open_question"]:
-            raise ValueError("The next explanation must start from the preceding open question")
+        if index:
+            prose(path.get("transition"), "how this perspective addresses the previous gap")
+        if packet.get("plan_contract") == "progressive_v2":
+            units = path["argument_units"]
+            if not units:
+                raise ValueError("Supply argument units within each explanation")
+            unit_sources = set()
+            for unit in units:
+                for field in ("claim", "relation", "new_understanding", "role"):
+                    prose(unit.get(field), field)
+                cited = set(unit["source_ids"])
+                if not cited or not cited <= set(path["source_ids"]):
+                    raise ValueError("An argument unit must use the path's source IDs")
+                unit_sources.update(cited)
+            if unit_sources != set(path["source_ids"]):
+                raise ValueError("Each cited source needs a role in the argument")
         ids = path["source_ids"]
         if not ids or not set(ids) <= readings.keys():
             raise ValueError("Explanation paths must cite the core readings")
@@ -125,7 +139,13 @@ def render(packet):
     if not chapters or len(order) != len(set(order)):
         raise ValueError("A complete plan needs distinct chapters")
     lines = ["# 论文写作方案", "", f"**核心问题** {core}", f"**回答路径** {synthesis}", ""]
-    progressive = packet.get("plan_contract") == "progressive"
+    progressive = packet.get("plan_contract") in {"progressive", "progressive_v2"}
+    if packet.get("plan_contract") == "progressive_v2":
+        functions = {function for chapter in chapters for function in chapter["functions"]}
+        if functions != {"problem", "literature", "framework", "method", "analysis", "conclusion"}:
+            raise ValueError("Cover all six academic functions")
+        for chapter in chapters:
+            prose(chapter.get("contribution"), "chapter contribution to the paper")
     if progressive:
         if order[-1] != "conclusion":
             raise ValueError("Identify the closing argument as conclusion")
@@ -244,7 +264,7 @@ def produce(work, packet, manifest, *, output=None):
                 or frozen_framework["core_question"] != packet["core_question"]
                 or frozen_framework["core_concept"] != packet["framework"].get("core_concept")):
             raise ValueError("Analysis matrix and writing framework differ")
-    if packet.get("plan_contract") == "progressive" and packet["method"] in QUALITATIVE:
+    if packet.get("plan_contract") in {"progressive", "progressive_v2"} and packet["method"] in QUALITATIVE:
         if not matrix_path or not question_binding:
             raise ValueError("Progressive qualitative planning requires the bound analysis matrix")
         by_dimension = {row["dimension_id"]: {ref["material_id"] for ref in row["evidence"]

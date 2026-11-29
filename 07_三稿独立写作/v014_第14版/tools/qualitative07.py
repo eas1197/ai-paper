@@ -1,5 +1,6 @@
 """V14 qualitative manuscript contracts; no promotion to a formal research run."""
 import json
+import re
 from pathlib import Path
 
 from manuscript07 import parse_structure, review
@@ -19,6 +20,11 @@ def catalog(task):
             if key:
                 sources[key] = row
     return sources
+
+
+def empirical_headings(task):
+    return {f"{number}、{chapter['section']}" for number, chapter in enumerate(task["sections"], 1)
+            if chapter["matrix_results"]}
 
 
 def receive(task, draft):
@@ -46,6 +52,16 @@ def receive(task, draft):
     entries = {r.get('entry') for r in refs}
     if {line.strip() for line in sections.get('参考文献', '').splitlines() if line.strip()} != entries:
         errors.append('参考文献台账与正文不一致')
+    assigned_dimensions = {}
+    planned_results = empirical_headings(task) if task.get("progressive_structure") else set()
+    if task.get("progressive_structure"):
+        for number, chapter in enumerate(task["sections"], 1):
+            heading = f"{number}、{chapter['section']}"
+            assigned_dimensions[heading] = set(chapter["dimension_ids"])
+            expected = [section["title"] for section in chapter["subsections"]]
+            actual = re.findall(r"^### +(.+?) *$", sections.get(heading, ""), re.MULTILINE)
+            if actual != expected:
+                errors.append(f"{heading} 分节与已审核任务不一致")
     dimensions = {r['dimension_id']: r for r in task['matrix']['rows']}
     claims = draft.get('claims', [])
     used, ids, covered, empirical_sections = set(), set(), set(), set()
@@ -67,6 +83,10 @@ def receive(task, draft):
         if claim['claim_type'] == 'result':
             dim = claim.get('dimension_id')
             row = dimensions.get(dim, {})
+            if heading in assigned_dimensions and assigned_dimensions[heading] and dim not in assigned_dimensions[heading]:
+                errors.append(f"{ident} 经验发现放入了未分配该维度的章节")
+            if assigned_dimensions and heading != "摘要" and heading not in planned_results:
+                errors.append(f"{ident} 经验发现超出计划范围")
             evid = {r['material_id'] for r in row.get('evidence', []) if r['relation'] != 'context'}
             if row.get('status') != 'tentative' or not source_ids or not set(source_ids) <= evid:
                 errors.append(f'{ident} 实证结果未绑定有证据的矩阵维度')
@@ -77,8 +97,7 @@ def receive(task, draft):
         errors.append('正文引文与参考文献须逐条对应')
     empirical = {'摘要', '五、经验发现', '六、讨论与结论'}
     if task.get("progressive_structure"):
-        empirical = {"摘要"} | {f"{i}、{row['section']}" for i, row in enumerate(task["sections"], 1)
-                               if row["matrix_results"]}
+        empirical = {"摘要"} | planned_results
     if not empirical <= empirical_sections:
         errors.append('摘要、经验发现和结论必须绑定实证矩阵')
     if not {r['dimension_id'] for r in task['findings']} <= covered:
@@ -104,7 +123,7 @@ SUBSTANTIVE_REVIEW_QUESTIONS = (
     '5. 定性案例是否同时具有叙事完整性和分析价值？',
     '6. 段落是否存在重复论证、机械衔接或防御性表达？',
     '7. 摘要和结论是否准确回应研究发现？',
-    '8. 如果调换两个章节的顺序，文章的论证是否会受到影响？',
+    '8. 有先后依赖的章节调换会损失什么？并列章节能否按共同尺度比较并形成综合判断？',
 )
 
 
@@ -204,7 +223,7 @@ def native_provider(role, request, folder):
         '独立审稿。逐项核对源证据、理论增量、竞争解释、论证和语言；不得为通过而放宽标准。'
         '须逐项核验以下八项实质审查问题并在 checks（含 progression_and_coherence、narrative_integrity、chapter_swap_test）给出实质理由：'
         + ' '.join(SUBSTANTIVE_REVIEW_QUESTIONS)
-        + ' 若任意调换两章顺序不影响论证、文献仅罗列堆砌、案例切碎跳人或存在防御性自我反驳，不得 accepted；'
+        + ' 对照完整方案核查分节任务、段落论证功能、章与维度对应。并列比较可交换，须交代共同尺度与综合。文献仅罗列、案例切碎或防御式论证须退修；'
         '仅全部实质检查通过时 accepted；否则 revise（给出具体定位和动作）或 rejected。'
         if role == 'review' else
         '依据冻结材料和原语言规则撰写完整定性论文；严格落实七项写作原则：'
@@ -216,8 +235,16 @@ def native_provider(role, request, folder):
         '若有返修任务，按其逐项修改整个稿件，不得改变冻结结论与证据强度。'
     )
     if role == "draft":
-        instruction += (" 章节使用阿拉伯数字加顿号（1、2、依次编号）。"
+        instruction += (" 二级标题用阿拉伯数字加顿号，三级标题使用计划的分节标题。"
                         if request["task"].get("progressive_structure") else "章节依次用中文数字加顿号。")
+    if request.get("chapter_only"):
+        instruction = (
+            "只起草 chapter_only 指定的正文一章，使用 chapter_number 编号及经审分节。"
+            "沿用前章已成立认识和引注台账，提供本章逐条主张、引用定位及章节正文。"
+            "避免复述前章论证。按同一 JSON 稿件合同返回，并绑定 task.pack_id。"
+        )
+    elif request.get("chapter_drafts"):
+        instruction += " 合成 chapter_drafts 中的章节，统一引文台账，核对证据与发现，补齐摘要和参考文献。"
     prompt = instruction + '\n' + json.dumps(request, ensure_ascii=False)
     code = invoke(cli_executable(), folder, prompt, schema, timeout=1800, model='gpt-6.2-sol')
     if code != 0:
@@ -231,6 +258,24 @@ def author_context(task):
     return {**task, 'pack_id': value_hash(task), 'source_catalog': catalog(task), 'language_texts': {
         name: (ROOT / rec['path']).read_text(encoding='utf-8-sig')
         for name, rec in task['language_style']['resources'].items() if name != 'profile'}}
+
+
+def draft_chapters(provider, context, folder, used):
+    """Keep chapter requests separate and pass earlier reasoning and references forward."""
+    chapters = []
+    for number, chapter in enumerate(context["sections"], 1):
+        path = folder / f"chapter_{number:03d}"
+        request = {"task": context, "chapter_only": chapter, "chapter_number": number,
+                   "prior_chapters": chapters}
+        draft, receipt = provider("draft", request, path)
+        ident = receipt["invocation_id"]
+        if (not ident or ident in used or verify_locks(receipt["files"])
+                or invocation_receipt(path, "draft", request) != receipt
+                or load(path / "response.json") != draft):
+            raise ValueError("Chapter draft receipt is missing, changed or reused")
+        used.add(ident)
+        chapters.append({"chapter": chapter["section"], "draft": draft, "invocation_id": ident})
+    return chapters
 
 
 def run_loop(task, work, provider=native_provider, context=None):
@@ -250,6 +295,10 @@ def run_loop(task, work, provider=native_provider, context=None):
             folder = work / f'attempt_{number:03d}'
             folder.mkdir()
             request = {'task': context, 'previous_draft': previous, 'revision_requirements': feedback}
+            chapter_drafts = []
+            if not previous and task.get("reviewed_writing_plan", {}).get("plan_contract") == "progressive_v2":
+                chapter_drafts = draft_chapters(provider, context, folder, used)
+                request["chapter_drafts"] = chapter_drafts
             draft, author_receipt = provider('draft', request, folder / 'author')
             ident = author_receipt['invocation_id']
             if (not ident or ident in used or verify_locks(author_receipt['files'])
@@ -264,7 +313,8 @@ def run_loop(task, work, provider=native_provider, context=None):
             write(folder / 'intake.json', intake)
             write(folder / 'author_receipt.json', author_receipt)
             (folder / 'manuscript.md').write_text(draft['manuscript'], encoding='utf-8')
-            row = {'attempt': number, 'intake': intake['status'], 'author_invocation': ident}
+            row = {'attempt': number, 'intake': intake['status'], 'author_invocation': ident,
+                   'chapter_invocations': [chapter['invocation_id'] for chapter in chapter_drafts]}
             history.append(row)
             previous = draft
             if intake['errors']:
@@ -331,6 +381,11 @@ def validate_delivery(work):
     prior = set(task.get('prior_invocations', [])) | {task.get('matrix_review', {}).get('invocation_id')}
     for row in report['history']:
         attempt = work / f"attempt_{row['attempt']:03d}"
+        for index, ident in enumerate(row.get("chapter_invocations", []), 1):
+            if (ident in prior or invocation_receipt(attempt / f"chapter_{index:03d}", "draft")["invocation_id"]
+                    != ident):
+                raise ValueError("Chapter invocation changed or reused")
+            prior.add(ident)
         for field, role, subdir in (('author_invocation', 'draft', 'author'),
                                     ('review_invocation', 'review', 'reviewer')):
             if row.get(field) and invocation_receipt(attempt / subdir, role)['invocation_id'] != row[field]:

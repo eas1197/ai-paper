@@ -62,7 +62,7 @@ def compare_events(packet):
 
 def main():
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "v007_第7版/tools"))
-    from run_mode import verified_run
+    from run_mode import research_run
     from staged_topic import digest, load, write
 
     parser = argparse.ArgumentParser(description=__doc__)
@@ -70,7 +70,7 @@ def main():
     parser.add_argument("--input", type=Path, required=True)
     args = parser.parse_args()
     work = args.dev_run.resolve()
-    manifest = verified_run(work)
+    manifest = research_run(work)
     packet = load(args.input)
     state = load(work / "staged_topic.json")
     exchange_sha = state.get("exchange_sha256")

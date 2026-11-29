@@ -2,6 +2,22 @@
 
 基线为 GitHub `main` 的 `7040488b885b7aed76ffbfb42ab2421f826ecf92`。交付分支为 `dev/v6.0-research-writing`，实现提交由本文件所在提交定位，可运行 `git log -1 -- docs/v6.0/RESEARCH_WRITING_HANDOFF.md`。开发在独立克隆完成。
 
+## 附件任务续作
+
+以 `bf55943` 接续开发。当前分支支持正式 6.0C 入口、理论采集前审查和分章写作。详细实现与离线验收边界见 [续作工作日志](RESEARCH_WRITING_WORKLOG.md)。下文 A 路线仍可用，新增的正式 B 路线如下。
+
+```powershell
+python socioweave.py topic init REAL_ID --mode formal --research-route B --review-policy light --theme "研究议题"
+python socioweave.py topic prepare REAL_ID --mode formal
+python socioweave.py topic research REAL_ID --mode formal --report research_packet.json
+```
+
+后续按阶段分轨交入真实快照。正式 B 轻审沿用自主探索和三问入口，最终裁决另须满足标准社会学评审、学术价值和可行性条件。国际或跨国题可在初始化加 `--literature-allocation allocation.json`，文件形如 `{"reason":"场域及学术理由","initial":{"zh":2,"en":3},"supplemental":{"zh":17,"en":18}}`。默认国内配额保持不变。
+
+初步可行性材料可以按原流程取得。正式定向采集在 `--conversion conversion.json --framework framework.json` 基础上加 `--theory-review REVIEW_DIR`。框架使用 `core_readings`、`review_paths`、`review_synthesis`，维度除旧字段外需 `theory_source_ids`、`conditions`、`intermediate_reasoning`、`observable`、`counterevidence`。阅读记录中的关键正文判断应使用 `claims` 记录 `claim`、`kind`、`locator`、`requires_fulltext`、`reading`。独立审查凭证采用原外部提供方收据，角色为 `theory_review`。请求 JSON 绑定 `framework` 和 `literature_sha256`，响应至少有 `decision` 和 `reason`。请在成熟判断后提交 `pass`，保留原请求、响应及文件哈希。
+
+`resume_writing.py` 生成 `progressive_v2` 方案，独审请求包含完整方案 JSON 与其哈希、文献记录、经验矩阵与渲染稿。V14 初稿默认逐章调用并合成，随后执行全文门禁和独立审查。独立审查须看分章上下文、并列尺度、段落论证及证据分配。真实失败须停在对应阶段，保留已形成的调用与失效原因。
+
 ## 需求与完成状态
 
 | 需求 | 当前状态 | 实现和验收证据 |
@@ -38,7 +54,7 @@ python -m unittest discover -s '07_三稿独立写作/v014_第14版/tests' -p te
 
 ## Gemini 真实验收
 
-1. 使用本分支的新运行 ID。从仓库根目录执行 `python socioweave.py topic init REAL_ID --mode formal --theme "研究议题"`。后续 topic 命令均带 `--mode formal`。用 `topic prepare REAL_ID` 读取阶段字段和审核要求，依状态完成现实观察、独立反诘与议题定位。正式候选采用 A 路线和标准审查。
+1. 使用本分支的新运行 ID。从仓库根目录执行 `python socioweave.py topic init REAL_ID --mode formal --theme "研究议题"`。后续 topic 命令均带 `--mode formal`。用 `topic prepare REAL_ID` 读取阶段字段和审核要求，依状态完成现实观察、独立反诘与议题定位。本命令采用 A 路线和标准审查，正式 B 路线见上文。
 2. 初查和补查分别运行 `topic initial REAL_ID --mode formal --external-batch ZH.json` 或 `topic supplemental REAL_ID --mode formal --external-batch ZH.json`。同阶段第二批起加 `--resume`，每次用 `prepare` 读取 `next_track`。Gemini 取得真实可打开摘要，记录刊物、查询、展开的摘要、实际页面定位、快照及 SHA-256。英文优先出版商页面。经典理论单列。核查两阶段 `language_tracks.json`、采集回执和 `merged_literature.json`。用于理论关系的强结论应查原文相关段落。
 3. 初审、设计审查、终审按 `prepare` 输出准备独立报告，用 `topic review REAL_ID --mode formal --report REVIEW.json` 登记。经审查进入 `s08_ready` 后执行 `topic s08 REAL_ID --mode formal`。正式候选保持 `formal_eligible: false`。选定性时应在研究设计审查前按接口取得初步材料和凭证。
 4. `RUN` 指 `00_项目控制/v009_第9版/runs_candidate/REAL_ID`。先运行 `python socioweave.py qual --run RUN --attempt attempt_001 --conversion conversion.json`，再在相应场域用同一转换和 `--framework framework.json` 进行理论框架导向采集。用 `qual --run RUN --attempt attempt_001 --matrix findings.json` 录入真实分析和反例。使用 `qual --review` 登记相应批次的独立判断，按恢复工具要求保存绑定矩阵的 `RUN/matrix_independent_review.json`。

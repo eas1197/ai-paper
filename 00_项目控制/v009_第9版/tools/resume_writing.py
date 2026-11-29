@@ -282,8 +282,8 @@ def resume(work, folder, prior_review):
         "argument,evidence_use,bridge,sections; assign dimension_ids to empirical chapters and use id conclusion "
         "for the conclusion. Sections also require question,prior_understanding,bridge. Supply core_readings keyed by "
         "article_id with question,explanation,finding,conditions,boundary,theoretical_relationship,use. "
-        "Add review_paths with question,explanation,open_question,source_ids. Repeat each open_question as the next "
-        "question. Supply review_synthesis after all paths. Derive dimensions from theory; use analyzed data for findings. "
+        "Add review_paths with question,explanation,open_question,transition,source_ids,argument_units. Explain substantive transitions; "
+        "each argument unit has claim,relation,new_understanding,role,source_ids. Chapters include contribution and functions covering problem,literature,framework,method,analysis,conclusion. Supply review_synthesis after all paths. Derive dimensions from theory; use analyzed data for findings. "
         if progressive else
         "Chapters in order problem,framework,case,each framework dimension ID,conclusion. "
         "Each chapter has id,task,bridge,sections. "
@@ -303,7 +303,9 @@ def resume(work, folder, prior_review):
                           {**context, "previous_plan": packet, "review": review, "remaining_revisions": 2 - spent})
         packet = answer["answer"]
         if progressive:
-            packet["plan_contract"] = "progressive"
+            packet["plan_contract"] = "progressive_v2"
+            if "core_readings" in framework:
+                packet["core_readings"] = framework["core_readings"]
         packet.update(question_binding=contract, core_question=contract["core_question"],
                       specific_question=contract["specific_question"], method=contract["method"],
                       analysis_matrix=str(matrix_path.relative_to(work)))
@@ -325,9 +327,9 @@ def resume(work, folder, prior_review):
             spent += 1
         record = dispatch(area, f"plan_review_{revision}",
                           "Independently review this paragraph-level plan against the actual design and evidence. "
-                          "Check theoretical progression, theory-to-evidence links, section handoffs, traceability and inference limits. Return JSON only: "
+                          "Check theoretical progression, theory-to-evidence links, section handoffs, traceability and inference limits. Test order only for dependent chapters; verify common scale and synthesis for parallel chapters. Return JSON only: "
                           "decision (pass/conditional_pass/revise/stop), reason and concrete changes if needed.",
-                          {**context, "plan": plan.read_text(encoding="utf-8"), "plan_sha256": file_hash(plan)}, reviewer=True)
+                          {**context, "plan_input": packet, "plan_input_sha256": run_mode.digest(packet), "plan": plan.read_text(encoding="utf-8"), "plan_sha256": file_hash(plan)}, reviewer=True)
         review = record["answer"]
         if review["decision"] in {"pass", "stop"}:
             request_path = output / "writing_plan_review_request.json"

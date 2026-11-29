@@ -29,6 +29,36 @@ def validate_framework(framework):
     return ids
 
 
+def validate_theory_basis(framework, literature, theories):
+    """Check the evidence contract before directed collection."""
+    validate_framework(framework)
+    readings = framework["core_readings"]
+    if not isinstance(readings, dict) or not readings:
+        raise ValueError("Document core readings before directed collection")
+    known = {row["article_id"] for row in literature["rows"]}
+    for key, note in readings.items():
+        if key not in known:
+            raise ValueError("Core reading must identify a verified article")
+        require_text(note, ("question", "explanation", "finding", "conditions", "boundary",
+                            "theoretical_relationship", "use"))
+        for claim in note.get("claims", []):
+            require_text(claim, ("claim", "locator"))
+            if claim.get("kind") not in {"source", "synthesis", "inference"}:
+                raise ValueError("Distinguish source claims, synthesis and inference")
+            if claim.get("requires_fulltext") and claim.get("reading") != "relevant_body":
+                raise ValueError("A fulltext-dependent claim remains pending")
+    from writing_plan import progressive_review
+    progressive_review(dict(framework, plan_contract="progressive_v2"),
+                       {key: {"kind": "literature"} for key in readings})
+    known = set(readings) | {row.get("theory_id") or row.get("id") or ('T_' + digest(row)[:20])
+                             for row in theories}
+    for dimension in framework["dimensions"]:
+        require_text(dimension, ("conditions", "intermediate_reasoning", "observable", "counterevidence"))
+        sources = set(dimension["theory_source_ids"])
+        if not sources or not sources <= known or any(key in dimension for key in ("finding", "conclusion", "result")):
+            raise ValueError("Anticipate observations from theory and leave findings to the matrix")
+
+
 def analysis_matrix(framework, receipt, findings):
     dimensions = validate_framework(framework)
     if (receipt.get("phase") != "framework_collection"

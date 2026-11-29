@@ -120,6 +120,10 @@ def reviewed_plan(run, status_file, locks):
             or request["inputs"]["plan"] != plan.read_text(encoding="utf-8")
             or load(response) != record["answer"] or sha(response) != record["response_sha256"]):
         raise ValueError("3.x independent plan review differs from the frozen request")
+    if packet.get("plan_contract") == "progressive_v2" and (
+            request["inputs"].get("plan_input") != packet
+            or request["inputs"].get("plan_input_sha256") != staged_topic.run_mode.digest(packet)):
+        raise ValueError("Independent review must include the complete plan and core reading records")
     if "provider_receipt_sha256" in record:
         from provider_receipts import external_receipt
 
@@ -239,9 +243,11 @@ def qualitative(source, attempt):
                    file_lock(Path(__file__).with_name("stage07.py"))])
     if plan:
         task["reviewed_writing_plan"] = plan
-        if plan.get("plan_contract") == "progressive":
+        if plan.get("plan_contract") in {"progressive", "progressive_v2"}:
             task["sections"] = [
                 {"section": chapter["title"], "task": chapter["task"],
+                 "dimension_ids": chapter.get("dimension_ids", []),
+                 "subsections": chapter["sections"],
                  "matrix_results": bool(chapter.get("dimension_ids")) or chapter["id"] == "conclusion"}
                 for chapter in plan["chapters"]
             ]

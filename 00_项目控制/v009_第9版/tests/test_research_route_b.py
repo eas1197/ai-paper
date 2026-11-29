@@ -374,7 +374,7 @@ class LightReviewTest(unittest.TestCase):
         self.assertEqual(self.cli("s08")["status"], "frozen")
 
     def test_policy_binding_and_standard_compatibility(self):
-        for args in (("--mode", "formal", "--research-route", "B"), ("--research-route", "A")):
+        for args in (("--research-route", "A"),):
             with self.subTest(args=args), self.assertRaises(ValueError):
                 self.cli("init", "--theme", "Commute", "--review-policy", "light", *args)
         self.cli("init", "--theme", "Commute", "--research-route", "B", "--review-policy", "light")
@@ -413,8 +413,8 @@ class LightReviewTest(unittest.TestCase):
 
 
 class ResearchRouteBTest(unittest.TestCase):
-    def test_route_b_requires_dev_mode_and_prepares_exploration(self):
-        with self.assertRaisesRegex(ValueError, "experimental research route"):
+    def test_route_b_rejects_unknown_mode_and_prepares_exploration(self):
+        with self.assertRaisesRegex(ValueError, "Invalid research mode"):
             init("route_b_formal_reject", "formal_candidate", "theme", research_route="B")
 
         with tempfile.TemporaryDirectory(dir=ROOT) as folder:
@@ -426,6 +426,22 @@ class ResearchRouteBTest(unittest.TestCase):
             self.assertEqual(task["research_route"], "B")
             self.assertEqual(task["status"], "research_exploration")
             self.assertIn("workload", task)
+
+    def test_formal_light_initialization_keeps_formal_workload_and_allocation(self):
+        with tempfile.TemporaryDirectory(dir=ROOT) as folder:
+            root = Path(folder)
+            allocation = {"reason": "Cross-national comparison", "initial": {"zh": 2, "en": 3},
+                          "supplemental": {"zh": 17, "en": 18}}
+            with patch.object(staged_topic, "VERSION", root / "v009_第9版"), patch.object(
+                    staged_topic.run_mode, "CONTROL", root / "v007_第7版"):
+                work = init("formal_light", "formal", "Comparison", research_route="B",
+                            review_policy="light", allocation=allocation)
+                state = load(work / "staged_topic.json")
+                manifest = staged_topic.run_mode.research_run(work)
+                self.assertEqual(manifest["run_mode"], "formal")
+                self.assertEqual(prepare(work, state)["review_policy"], "light")
+                self.assertEqual(staged_topic.track_allocation(state, "supplemental"), {"zh": 17, "en": 18})
+                self.assertFalse(manifest["formal_eligible"])
 
     def test_record_research_handoff_and_tamper_detection(self):
         with tempfile.TemporaryDirectory(dir=ROOT) as folder:

@@ -82,14 +82,26 @@ def route(history, outcome):
     raise ValueError("Unknown outcome")
 
 
-def init(run_id, mode, theme, *, full_paper=False, research_route="A", review_policy="standard"):
+def init(run_id, mode, theme, *, full_paper=False, research_route="A", review_policy="standard", allocation=None):
+    if mode not in {"dev", "formal"}:
+        raise ValueError("Invalid research mode")
+    if allocation is not None:
+        if (not isinstance(allocation, dict) or set(allocation) != {"reason", "initial", "supplemental"}
+                or not isinstance(allocation["reason"], str) or not allocation["reason"].strip()):
+            raise ValueError("Explain the international or comparative allocation")
+        for phase, total in POLICY[mode].items():
+            split = allocation[phase]
+            if (not isinstance(split, dict) or set(split) != {"zh", "en"}
+                    or any(type(n) is not int or n < 0 for n in split.values())
+                    or sum(split.values()) != total):
+                raise ValueError(f"Preserve the {phase} total while allocating the two tracks")
     if full_paper and mode != "dev":
         raise ValueError("Use the formal candidate writing entry")
-    if research_route not in {"A", "B"} or (research_route == "B" and mode != "dev"):
-        raise ValueError("6.0B is an experimental research route")
+    if research_route not in {"A", "B"}:
+        raise ValueError("Invalid research route")
     if review_policy not in {"standard", "light"} or (
-            review_policy == "light" and (mode, research_route) != ("dev", "B")):
-        raise ValueError("Light review requires a new dev 6.0B run")
+            review_policy == "light" and research_route != "B"):
+        raise ValueError("Light review requires a new 6.0B run")
     if mode == "dev":
         work = run_mode.start(run_id, theme, full_paper=full_paper)
         manifest = run_mode.verified_run(work)
@@ -103,14 +115,19 @@ def init(run_id, mode, theme, *, full_paper=False, research_route="A", review_po
         work.mkdir(parents=True, exist_ok=False)
         workload = {"11": {"max_batches": 3, "native_search_actions": 24, "timeout_seconds": 720},
                     "07": {"revisions": 2}}
-        write(work / "run_manifest.json", {
-            "run_id": run_id, "run_mode": "formal", "scope": "formal_candidate",
+        manifest = {
+            "run_id": run_id, "theme": theme, "run_mode": "formal", "scope": "formal_candidate",
             "formal_eligible": False, "workload": workload, "workload_sha256": run_mode.digest(workload),
-        })
+        }
+        write(work / "run_manifest.json", manifest)
     state = {"run_id": run_id, "mode": mode, "theme": theme, "review_policy": review_policy,
           "policy_sha256": digest(POLICY), "history": [], "status": "reality", "formal_eligible": False,
           "reality_first": True, "method_paths": True, "qual_search_receipts": True,
           "explanation_first": True, "issue_search": True, "topic_reasoning_required": True, "literature_tracks": True}
+    if allocation is not None:
+        state["literature_allocation"] = allocation
+        manifest["literature_allocation_sha256"] = run_mode.digest(allocation)
+        write(work / "run_manifest.json", manifest)
     if research_route == "B":
         state.update(research_route="B", status="research_exploration")
     if review_policy == "light":
@@ -125,9 +142,9 @@ def light_review(work, state, manifest=None):
     if policy not in {"standard", "light"}:
         raise ValueError("Unknown staged review policy")
     if policy == "light":
-        if (state.get("mode"), state.get("research_route"), state.get("run_id")) != ("dev", "B", work.name):
-            raise ValueError("Light review requires its original dev 6.0B run")
-        manifest = manifest if manifest is not None else run_mode.verified_run(work)
+        if (state.get("research_route"), state.get("run_id")) != ("B", work.name):
+            raise ValueError("Light review requires its original 6.0B run")
+        manifest = manifest if manifest is not None else run_mode.research_run(work)
         if (manifest.get("staged_review_policy") != {"review_policy": "light", "research_route": "B"}
                 or state.get("policy_sha256") != digest(POLICY) or state.get("theme") != manifest.get("theme")):
             raise ValueError("Staged review policy changed")
@@ -204,6 +221,13 @@ def theories(folder, state):
     return accepted
 
 
+def track_allocation(state, phase):
+    configured = state.get("literature_allocation")
+    if configured is not None:
+        return configured[phase]
+    return {"zh": 22, "en": 13} if POLICY[state["mode"]][phase] == 35 else {"zh": 3, "en": 2}
+
+
 def search(work, state, phase, resume, *, budget_migration=None, external=None):
     allowed = "initial" if phase == "initial" else "supplemental"
     if state["status"] != allowed:
@@ -244,10 +268,11 @@ def search(work, state, phase, resume, *, budget_migration=None, external=None):
               "timeout_seconds": budget.get("timeout_seconds", 720),
               "excluded_titles": [row["title"] for row in initial["rows"]] if initial else []}
     if state.get("literature_tracks"):
+        allocation = track_allocation(state, phase)
         english = POLICY["journals"][-2:]
         config["tracks"] = {
-            "zh": {"journals": POLICY["journals"][:-2], "target": 22 if limit == 35 else 3},
-            "en": {"journals": english, "target": 13 if limit == 35 else 2},
+            "zh": {"journals": POLICY["journals"][:-2], "target": allocation["zh"]},
+            "en": {"journals": english, "target": allocation["en"]},
         }
         config["max_batches"] = 6
     if plan:
@@ -556,9 +581,10 @@ def review(work, state, report):
         validate_light_report(report)
         if report["invocation_id"] == load(work / "explanation_exchange.json").get("research_actor"):
             raise ValueError("Light review requires a separate invocation from the researcher")
+    strict = not light or state["mode"] == "formal"
     source = work / ("merged_literature.json" if final else "initial/literature_matrix.json")
     theory = work / "initial/theories.json"
-    if ((not light and (report.get("model") != "gpt-6.2-sol" or not report.get("reason")))
+    if ((strict and (report.get("model") != "gpt-6.2-sol" or not report.get("reason")))
             or not report.get("invocation_id")
             or report["evidence_sha256"] != evidence_hash(work, state, source, theory)
             or not report.get("question")):
@@ -566,13 +592,13 @@ def review(work, state, report):
     if any(row["invocation_id"] == report["invocation_id"] for row in state["history"]):
         raise ValueError("Duplicate review invocation")
     outcome = report["outcome"]
-    if not light and state.get("topic_reasoning_required") and outcome != "technical":
+    if strict and state.get("topic_reasoning_required") and outcome != "technical":
         validate_sociology_review(report)
-    if not light and state.get("topic_reasoning_required") and outcome in {"academic_pass", "pass", "missing_data", "materials_pending"}:
+    if strict and state.get("topic_reasoning_required") and outcome in {"academic_pass", "pass", "missing_data", "materials_pending"}:
         bundles = report.get("topic_reasoning", {})
         for stage in TASKS:
             check_topic_reasoning(stage, bundles.get(stage, {}), {"verdict": "READY"})
-    if not light and outcome in {"pass", "academic_pass", "missing_data", "materials_pending"} and report.get("academic_value") != "pass":
+    if strict and outcome in {"pass", "academic_pass", "missing_data", "materials_pending"} and report.get("academic_value") != "pass":
         raise ValueError("An explicit academic value pass is required")
     if light or (state.get("reality_first") and outcome in {"pass", "missing_data"}):
         packet = report.get("research_case", {})
@@ -583,7 +609,7 @@ def review(work, state, report):
         if (not isinstance(expectations, list) or not expectations
                 or not all(isinstance(item, str) and item.strip() for item in expectations)):
             raise ValueError("Attach nonempty hypotheses, propositions or research subquestions")
-    if not light and outcome == "pass" and report.get("data_feasibility") != "pass":
+    if strict and outcome == "pass" and report.get("data_feasibility") != "pass":
         raise ValueError("Data feasibility must pass before additional search or freeze")
     if outcome == "academic_pass":
         if final or state["status"] == "design_review":
@@ -873,9 +899,7 @@ def prepare(work, state):
         checkpoint = work / status / "checkpoint.json"
         tracks = state.get("latest_search", {}).get("tracks", {}) if checkpoint.exists() else {}
         if not tracks:
-            target = POLICY[state["mode"]][status]
-            tracks = {"zh": {"target": 22 if target == 35 else 3},
-                      "en": {"target": 13 if target == 35 else 2}}
+            tracks = {key: {"target": target} for key, target in track_allocation(state, status).items()}
             tracks = {key: dict(row, deficit=row["target"]) for key, row in tracks.items()}
         history = load(checkpoint)["batches"] if checkpoint.exists() else []
         selected = next_track(tracks, history)
@@ -889,6 +913,10 @@ def prepare(work, state):
         task = {"status": status, "theme": state["theme"], "question": state.get("question"),
                 "research_route": "B", "review_policy": "light", "research_context": load_research(work, state)}
         if final:
+            if state["mode"] == "formal":
+                task["formal_review_requirements"] = (VERSION / "sociology_review.md").read_text(
+                    encoding="utf-8").partition(LIGHT_REVIEW_HEADING)[0].strip()
+                task["formal_topic_reasoning_tasks"] = TASKS
             task.update(light_review_questions=LIGHT_QUESTIONS, research_method_options=PATHS,
                         review_instruction=(VERSION / "sociology_review.md").read_text(
                             encoding="utf-8").partition(LIGHT_REVIEW_HEADING)[2].strip(),
@@ -971,7 +999,10 @@ def main():
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--report", type=Path)
     parser.add_argument("--external-batch", type=Path)
+    parser.add_argument("--literature-allocation", type=Path)
     args = parser.parse_args()
+    if args.literature_allocation and args.command != "init":
+        parser.error("--literature-allocation is only accepted at init")
     if args.review_policy is not None and args.command != "init":
         parser.error("--review-policy is only accepted at init; subsequent commands use the saved policy")
     if args.external_batch and args.command not in {"initial", "supplemental"}:
@@ -982,7 +1013,8 @@ def main():
         if not args.theme:
             parser.error("--theme is required")
         print(init(args.run_id, args.mode, args.theme, full_paper=args.full_paper, research_route=args.research_route,
-                   review_policy=args.review_policy or "standard"))
+                   review_policy=args.review_policy or "standard",
+                   allocation=load(args.literature_allocation) if args.literature_allocation else None))
         return
     base = run_mode.RUNS if args.mode == "dev" else VERSION / "runs_candidate"
     work = (base / args.run_id).resolve()
@@ -994,6 +1026,10 @@ def main():
         state = load(state_path)
         if state["policy_sha256"] != digest(POLICY) or state["mode"] != args.mode or state["run_id"] != args.run_id:
             raise ValueError("Staged policy or run identity changed")
+        if state.get("literature_allocation") is not None:
+            manifest = run_mode.research_run(work)
+            if manifest.get("literature_allocation_sha256") != run_mode.digest(state["literature_allocation"]):
+                raise ValueError("Literature allocation changed after initialization")
         light_review(work, state, manifest)
         result = None
         if args.command in ("initial", "supplemental"):

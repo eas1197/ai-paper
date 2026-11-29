@@ -43,6 +43,26 @@ class IntakeTest(unittest.TestCase):
         altered['claims'][1]['source_ids'] = ['unknown']
         self.assertEqual(qual.receive(task, altered)['status'], 'needs_revision')
 
+    def test_progressive_intake_accepts_split_paragraphs_and_rejects_wrong_chapter(self):
+        task, draft = fixture()
+        task["progressive_structure"] = True
+        for index, chapter in enumerate(task["sections"], 1):
+            old, new = f"{'一二三四五六'[index - 1]}、{chapter['section']}", f"{index}、{chapter['section']}"
+            chapter.update(subsections=[{"title": "分节"}], matrix_results=index >= 5,
+                           dimension_ids=["D1"] if index == 5 else [])
+            draft["manuscript"] = draft["manuscript"].replace(f"## {old}\n", f"## {new}\n### 分节\n")
+            for claim in draft["claims"]:
+                if claim["section"] == old:
+                    claim["section"] = new
+        draft["pack_id"] = value_hash(task)
+        draft["manuscript"] = draft["manuscript"].replace("### 分节\n", "### 分节\n\n独立段落。\n\n")
+        self.assertEqual(qual.receive(task, draft)["status"], "needs_review")
+        task["sections"][4]["dimension_ids"] = ["D2"]
+        draft["pack_id"] = value_hash(task)
+        self.assertTrue(any("未分配" in error for error in qual.receive(task, draft)["errors"]))
+        draft["manuscript"] = draft["manuscript"].replace("### 分节", "### 偏离任务", 1)
+        self.assertTrue(any("分节" in error for error in qual.receive(task, draft)["errors"]))
+
     def test_reject_missing_section_and_wrong_pack(self):
         task, draft = fixture()
         draft['pack_id'] = 'wrong'

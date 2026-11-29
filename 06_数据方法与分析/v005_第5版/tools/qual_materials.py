@@ -9,7 +9,8 @@ import sys
 ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "04_议题文献与现实/v012_第12版/tools"),
                 str(ROOT / "00_项目控制/v007_第7版/tools"),
-                str(ROOT / "00_项目控制/v009_第9版/tools")]
+                str(ROOT / "00_项目控制/v009_第9版/tools"),
+                str(ROOT / "07_三稿独立写作/v015_第15版/tools")]
 from event_protocol import PUBLIC_EVENT_SOURCES
 from method_paths import select_method, verify_material_review
 from native_library import registry
@@ -19,7 +20,7 @@ registry()
 from codex_literature import cli_executable, evidence, invoke, url_event
 from collect_common import digest, load, sha, write
 from abstract_acquisition import job_lock
-from framework import analysis_matrix, validate_framework
+from framework import analysis_matrix, validate_framework, validate_theory_basis
 
 KINDS = {"actor_statement", "reporter_account", "official_rule", "documented_action", "researcher_inference"}
 PATHS = {"secondary_interviews", "online_qualitative"}
@@ -108,6 +109,7 @@ def main():
     operation.add_argument("--review", type=Path)
     operation.add_argument("--matrix", type=Path)
     parser.add_argument("--framework", type=Path)
+    parser.add_argument("--theory-review", type=Path)
     parser.add_argument("--event-focus", action="store_true")
     parser.add_argument("--preliminary-attempt", default="attempt_001")
     parser.add_argument("--framework-revision", type=Path,
@@ -160,6 +162,19 @@ def main():
     framework = load(args.framework) if args.framework else None
     if framework:
         validate_framework(framework)
+        topic = load(args.dev_run / "staged_topic.json")
+        if topic.get("literature_tracks"):
+            literature = load(args.dev_run / "merged_literature.json")
+            validate_theory_basis(framework, literature, load(args.dev_run / "initial/theories.json"))
+            if not args.theory_review:
+                parser.error("Directed collection requires --theory-review")
+            from provider_receipts import external_receipt
+            record, request, response = external_receipt(args.theory_review, "theory_review")
+            judgment = load(response)
+            if (load(request) != {"framework": framework, "literature_sha256": digest(literature)}
+                    or judgment.get("decision") != "pass" or not str(judgment.get("reason", "")).strip()
+                    or record["invocation_id"] in {item["invocation_id"] for item in topic["history"]}):
+                raise ValueError("Theory review must independently bind the framework and literature")
         first = args.dev_run / "qualitative" / args.preliminary_attempt
         initial = load(first / "material_receipt.json")
         if (initial.get("status") != "pending_independent_review"
@@ -201,6 +216,9 @@ def main():
     write(folder / "conversion.json", packet)
     if framework:
         write(folder / "framework.json", framework)
+        if args.theory_review:
+            from shutil import copytree
+            copytree(args.theory_review, folder / "theory_review")
     write(folder / "response.schema.json", schema())
     prompt = (
         "只使用原生实时网页搜索和打开，不用命令、文件、账户登录或爬虫。"
@@ -231,6 +249,8 @@ def main():
         raise
     result.update(run_id=manifest["run_id"], conversion_sha256=digest(packet),
                   formal_eligible=False, material_kind="qualitative_empirical")
+    if args.theory_review and framework:
+        result["theory_review_sha256"] = sha(folder / "theory_review/provider_receipt.json")
     if framework:
         result.update(phase="framework_collection", framework_sha256=digest(framework),
                       preliminary_sha256=digest(initial))
