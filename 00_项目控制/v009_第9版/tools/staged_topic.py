@@ -11,7 +11,8 @@ VERSION = Path(__file__).resolve().parents[1]
 CONTROL = ROOT / "00_项目控制"
 sys.path[:0] = [str(CONTROL / "v007_第7版/tools"),
                 str(CONTROL / "v008_第8版/tools"),
-                str(ROOT / "04_议题文献与现实/v012_第12版/tools")]
+                str(ROOT / "04_议题文献与现实/v012_第12版/tools"),
+                str(ROOT / "06_数据方法与分析/v005_第5版/tools")]
 from native_library import registry
 import run_mode
 from topic32 import TASKS, check as check_topic_reasoning
@@ -21,7 +22,7 @@ from abstract_acquisition import job_lock
 from codex_literature import (EXTERNAL_ENGINE, collect, evidence, external_batch, group,
                               receive_external, url_event)
 from provider_receipts import contained, external_receipt
-from collect_common import digest, load, normalize, write
+from collect_common import digest, load, normalize, sha, write
 from native_receiving import receive
 from method_paths import PATHS, select_method, verify_material_review
 from event_protocol import OBSERVATION, PUBLIC_EVENT_SOURCES, compare_events, validate_exchange
@@ -81,9 +82,12 @@ def route(history, outcome):
     raise ValueError("Unknown outcome")
 
 
-def init(run_id, mode, theme, *, full_paper=False, research_route="A"):
+def init(run_id, mode, theme, *, full_paper=False, research_route="A", review_policy="standard"):
     if research_route not in {"A", "B"} or (research_route == "B" and mode != "dev"):
         raise ValueError("6.0B is an experimental research route")
+    if review_policy not in {"standard", "light"} or (
+            review_policy == "light" and (mode, research_route) != ("dev", "B")):
+        raise ValueError("Light review requires a new dev 6.0B run")
     if mode == "dev":
         work = run_mode.start(run_id, theme, full_paper=full_paper)
         manifest = run_mode.verified_run(work)
@@ -95,16 +99,34 @@ def init(run_id, mode, theme, *, full_paper=False, research_route="A"):
             raise ValueError("Invalid run ID")
         work = VERSION / "runs_candidate" / run_id
         work.mkdir(parents=True, exist_ok=False)
-    write(work / "staged_topic.json", {"run_id": run_id, "mode": mode, "theme": theme,
+    state = {"run_id": run_id, "mode": mode, "theme": theme, "review_policy": review_policy,
           "policy_sha256": digest(POLICY), "history": [], "status": "reality", "formal_eligible": False,
           "reality_first": True, "method_paths": True, "qual_search_receipts": True,
-          "explanation_first": True, "issue_search": True, "topic_reasoning_required": True})
+          "explanation_first": True, "issue_search": True, "topic_reasoning_required": True}
     if research_route == "B":
-        state_file = work / "staged_topic.json"
-        state = load(state_file)
         state.update(research_route="B", status="research_exploration")
-        write(state_file, state)
+    if review_policy == "light":
+        manifest["staged_review_policy"] = {"review_policy": "light", "research_route": "B"}
+        write(work / "run_manifest.json", manifest)
+    write(work / "staged_topic.json", state)
     return work
+
+
+def light_review(work, state, manifest=None):
+    policy = state.get("review_policy", "standard")
+    if policy not in {"standard", "light"}:
+        raise ValueError("Unknown staged review policy")
+    if policy == "light":
+        if (state.get("mode"), state.get("research_route"), state.get("run_id")) != ("dev", "B", work.name):
+            raise ValueError("Light review requires its original dev 6.0B run")
+        manifest = manifest if manifest is not None else run_mode.verified_run(work)
+        if (manifest.get("staged_review_policy") != {"review_policy": "light", "research_route": "B"}
+                or state.get("policy_sha256") != digest(POLICY) or state.get("theme") != manifest.get("theme")):
+            raise ValueError("Staged review policy changed")
+        return True
+    if manifest and "staged_review_policy" in manifest:
+        raise ValueError("Staged review policy changed")
+    return False
 
 
 def receipt(folder, journals=None):
@@ -182,6 +204,9 @@ def search(work, state, phase, resume, *, budget_migration=None, external=None):
     initial = load(first / "literature_matrix.json") if phase == "supplemental" else None
     folder = work / phase
     manifest = run_mode.verified_run(work) if state["mode"] == "dev" else None
+    light = light_review(work, state, manifest)
+    if light:
+        load_research(work, state)
     budget = manifest["workload"]["11"] if manifest else {}
     limit = POLICY[state["mode"]][phase]
     plan = issue_plan(work, state) if state.get("issue_search") else None
@@ -198,7 +223,7 @@ def search(work, state, phase, resume, *, budget_migration=None, external=None):
             theme += "；现实线索：" + focus
         if state.get("explanation_first"):
             exchange = load(work / "explanation_exchange.json")
-            if state.get("research_route") == "B":
+            if state.get("research_route") == "B" and not light:
                 verify_external_critical(work, exchange)
             if digest(exchange) != state["exchange_sha256"]:
                 raise ValueError("Pre-search explanation or challenge changed")
@@ -232,6 +257,8 @@ def search(work, state, phase, resume, *, budget_migration=None, external=None):
                       max_batches=base_limit)
     original_rows = []
     if initial:
+        if light:
+            verify_light_literature(work, state, "initial")
         initial, original = receipt(first, journals)
         if digest(initial) != state["initial_sha256"]:
             raise ValueError("Initial evidence changed after review")
@@ -263,7 +290,15 @@ def search(work, state, phase, resume, *, budget_migration=None, external=None):
             write(work / "merged_literature.json", {"rows": merged, "conflicts": conflicts,
                   "initial_sha256": digest(initial), "supplemental_sha256": digest(matrix)})
     if ready and bundle["status"] != "experimental_budget_exceeded":
-        state["status"] = "preliminary_review" if phase == "initial" else "final_review"
+        if light:
+            state[f"{phase}_receipt_sha256"] = literature_receipt_hash(work, phase)
+            if phase == "initial":
+                state.update(initial_sha256=digest(matrix), status="supplemental",
+                             question=load(work / "explanation_exchange.json")["candidate_question"])
+            else:
+                state.update(merged_sha256=digest(load(work / "merged_literature.json")), status="final_review")
+        else:
+            state["status"] = "preliminary_review" if phase == "initial" else "final_review"
     state["latest_search"] = {"phase": phase, "verified_count": count,
                               "collection_sha256": matrix["collection_sha256"]}
     return {"phase": phase, "count": count, "status": state["status"], "collection_status": bundle["status"]}
@@ -422,29 +457,96 @@ def validate_sociology_review(report):
         raise ValueError("Design approval requires feasible materials and stage-appropriate evidence")
 
 
+LIGHT_QUESTIONS = ("worth_writing", "material_support", "conclusion_limits")
+LIGHT_REVIEW_HEADING = "\n## 6.0B light\n"
+
+
+def nonempty_text(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def validate_light_report(report):
+    if not all(nonempty_text(report.get(key)) for key in
+               ("outcome", "question", "design", "model", "invocation_id", "evidence_sha256")):
+        raise ValueError("Light review requires its downstream handoff fields")
+    assessment = report.get("light_review")
+    if not isinstance(assessment, dict):
+        raise ValueError("Supply a light_review object answering three questions")
+    for key in LIGHT_QUESTIONS:
+        row = assessment.get(key)
+        if not isinstance(row, dict) or not nonempty_text(row.get("conclusion")):
+            raise ValueError(f"Light review requires an explicit conclusion for {key}")
+    worth = assessment["worth_writing"]
+    if report["outcome"] == "increment" and worth.get("basis") not in {"overlap", "substantive"}:
+        raise ValueError("Specify the verified basis of an increment rejection")
+    if worth.get("basis") == "overlap":
+        neighbors = worth.get("neighbors")
+        if not isinstance(neighbors, list) or not neighbors or any(
+                not isinstance(row, dict) or row.get("reading") not in {"fulltext", "relevant_body"}
+                or not all(nonempty_text(row.get(key)) for key in ("url", "locator", "claim", "scope"))
+                or not row["url"].startswith("https://") for row in neighbors):
+            raise ValueError("A definitive overlap judgment requires verified near-neighbor text")
+    if not isinstance(report.get("method_assessment"), dict):
+        raise ValueError("A method assessment is required")
+
+
+def verify_light_material(work, path, decision):
+    from qual_materials import read_materials
+
+    if decision["status"] not in {"ready", "missing"}:
+        return
+    folder = work.resolve() / "qualitative" / decision["search_attempt"]
+    if folder.resolve() != folder:
+        raise ValueError(f"{path}: search attempt must belong to this run")
+    for name in ("material_receipt.json", "conversion.json", "events.jsonl", "response.json"):
+        contained(folder, name)
+    receipt = load(folder / "material_receipt.json")
+    budget = run_mode.verified_run(work)["workload"]["11"]["native_search_actions"]
+    replay = read_materials(folder, budget)
+    if (receipt.get("formal_eligible") is not False
+            or receipt.get("material_kind") != "qualitative_empirical"
+            or any(receipt.get(key) != value for key, value in replay.items())):
+        raise ValueError(f"{path}: material does not match its original source receipt")
+
+
+def verify_review_materials(work, report, *, light):
+    for path in ("secondary_interviews", "online_qualitative"):
+        decision = report["method_assessment"]["paths"][path]
+        verify_material_review(work, path, decision, report["question"])
+        if light:
+            verify_light_material(work, path, decision)
+
 
 def review(work, state, report):
     if state["status"] not in {"preliminary_review", "design_review", "final_review", "materials_pending", *ACADEMIC.values()}:
         raise ValueError("No academic review is due")
     final = state["status"] == "final_review" or state.get("review_phase") == "final"
+    light = light_review(work, state)
+    if light:
+        if not final or report.get("outcome") == "academic_pass":
+            raise ValueError("Light review is only due after supplemental search")
+        validate_light_report(report)
+        if report["invocation_id"] == load(work / "explanation_exchange.json").get("research_actor"):
+            raise ValueError("Light review requires a separate invocation from the researcher")
     source = work / ("merged_literature.json" if final else "initial/literature_matrix.json")
     theory = work / "initial/theories.json"
-    if (report.get("model") != "gpt-6.2-sol" or not report.get("invocation_id")
+    if ((not light and (report.get("model") != "gpt-6.2-sol" or not report.get("reason")))
+            or not report.get("invocation_id")
             or report["evidence_sha256"] != evidence_hash(work, state, source, theory)
-            or not report.get("reason") or not report.get("question")):
+            or not report.get("question")):
         raise ValueError("Review must bind evidence and state a substantive reason")
     if any(row["invocation_id"] == report["invocation_id"] for row in state["history"]):
         raise ValueError("Duplicate review invocation")
     outcome = report["outcome"]
-    if state.get("topic_reasoning_required") and outcome != "technical":
+    if not light and state.get("topic_reasoning_required") and outcome != "technical":
         validate_sociology_review(report)
-    if state.get("topic_reasoning_required") and outcome in {"academic_pass", "pass", "missing_data", "materials_pending"}:
+    if not light and state.get("topic_reasoning_required") and outcome in {"academic_pass", "pass", "missing_data", "materials_pending"}:
         bundles = report.get("topic_reasoning", {})
         for stage in TASKS:
             check_topic_reasoning(stage, bundles.get(stage, {}), {"verdict": "READY"})
-    if outcome in {"pass", "academic_pass", "missing_data", "materials_pending"} and report.get("academic_value") != "pass":
+    if not light and outcome in {"pass", "academic_pass", "missing_data", "materials_pending"} and report.get("academic_value") != "pass":
         raise ValueError("An explicit academic value pass is required")
-    if state.get("reality_first") and outcome in {"pass", "missing_data"}:
+    if light or (state.get("reality_first") and outcome in {"pass", "missing_data"}):
         packet = report.get("research_case", {})
         if (not isinstance(packet, dict) or packet.get("core_question") != report["question"]
                 or not packet.get("context")):
@@ -453,7 +555,7 @@ def review(work, state, report):
         if (not isinstance(expectations, list) or not expectations
                 or not all(isinstance(item, str) and item.strip() for item in expectations)):
             raise ValueError("Attach nonempty hypotheses, propositions or research subquestions")
-    if outcome == "pass" and report.get("data_feasibility") != "pass":
+    if not light and outcome == "pass" and report.get("data_feasibility") != "pass":
         raise ValueError("Data feasibility must pass before additional search or freeze")
     if outcome == "academic_pass":
         if final or state["status"] == "design_review":
@@ -463,14 +565,12 @@ def review(work, state, report):
         state["status"] = "design_review"
         return
     method = None
-    if state.get("method_paths") and outcome in {"pass", "missing_data", "materials_pending"}:
+    if (light or state.get("method_paths")) and outcome in {"pass", "missing_data", "materials_pending"}:
         method = select_method(report.get("method_assessment"), outcome)
-        if state.get("qual_search_receipts"):
-            paths = report["method_assessment"]["paths"]
-            for path in ("secondary_interviews", "online_qualitative"):
-                verify_material_review(work, path, paths[path], report["question"])
+        if light or state.get("qual_search_receipts"):
+            verify_review_materials(work, report, light=light)
     if outcome == "missing_data":
-        if report.get("data_feasibility") != "blocked":
+        if not light and report.get("data_feasibility") != "blocked":
             raise ValueError("Missing-data classification requires a data blocker")
         case = report["archive"]
         if case.get("run") != state["run_id"] or case.get("question") != report["question"]:
@@ -484,6 +584,8 @@ def review(work, state, report):
         if method:
             state["research_method"] = method
         state["status"] = "s08_ready" if final else "supplemental"
+        if light:
+            state["final_review_sha256"] = digest(report)
         if not final:
             state["initial_sha256"] = digest(load(source))
     elif result != "retry_technical":
@@ -496,15 +598,20 @@ def freeze(work, state):
     evidence_sha = evidence_hash(work, state, work / "merged_literature.json",
                                  work / "initial/theories.json")
     final = state["history"][-1]
+    light = light_review(work, state)
+    if light and (final.get("outcome") != "pass" or digest(final) != state.get("final_review_sha256")):
+        raise ValueError("Accepted light review changed")
     if final["evidence_sha256"] != evidence_sha or final["question"] != state["question"]:
         raise ValueError("Reviewed question or evidence changed")
     design = final.get("design")
     if not isinstance(design, str) or not design.strip():
         raise ValueError("S08 requires a reviewed study design")
     method = state.get("research_method")
-    if state.get("method_paths") and method != select_method(final.get("method_assessment"), "pass"):
+    if (light or state.get("method_paths")) and method != select_method(final.get("method_assessment"), "pass"):
         raise ValueError("Reviewed design and method handoff do not match")
-    if state.get("qual_search_receipts") and method["path"] != "quantitative":
+    if light:
+        verify_review_materials(work, final, light=True)
+    elif state.get("qual_search_receipts") and method["path"] != "quantitative":
         path = method["path"]
         verify_material_review(work, path, final["method_assessment"]["paths"][path], final["question"])
     write(work / "s08_topic.json", {"stage": "S08", "question": final["question"], "design": design,
@@ -566,8 +673,49 @@ def verify_external_literature(work, state, papers, theory):
     return locks
 
 
+def literature_receipt_hash(work, phase):
+    folder = work.resolve() / phase
+    if folder.resolve() != folder:
+        raise ValueError(f"Accepted {phase} literature must belong to this run")
+    checkpoint = load(contained(folder, "checkpoint.json"))
+    bundle = load(contained(folder, "abstract_collection.json"))
+    if checkpoint["batches"] != bundle["batches"]:
+        raise ValueError(f"Accepted {phase} checkpoint and collection receipts differ")
+    names = ["checkpoint.json", "abstract_collection.json", "literature_matrix.json"]
+    if phase == "initial":
+        names.append("theories.json")
+    for batch in checkpoint["batches"]:
+        if batch["status"] != "completed":
+            continue
+        directory = Path(batch["batch"])
+        if checkpoint.get("engine") == EXTERNAL_ENGINE:
+            name = directory / "external_batch.json"
+            names.append(name)
+            names.extend(directory / row["file"] for row in load(contained(folder, name))["snapshots"])
+        else:
+            names.extend(directory / name for name in ("events.jsonl", "response.json", "login_status.json"))
+    return digest({Path(name).as_posix(): sha(contained(folder, name)) for name in names})
+
+
+def verify_light_literature(work, state, phase):
+    expected = state.get(f"{phase}_receipt_sha256")
+    if not expected or expected != literature_receipt_hash(work, phase):
+        raise ValueError(f"Accepted {phase} literature receipt or raw source changed")
+    return expected
+
+
 def evidence_hash(work, state, path, theory):
     evidence = {"papers": load(path), "theories": load(theory)}
+    light = light_review(work, state)
+    if light:
+        evidence["initial_receipt_sha256"] = verify_light_literature(work, state, "initial")
+        if digest(load(work / "initial/literature_matrix.json")) != state.get("initial_sha256"):
+            raise ValueError("Accepted initial literature changed")
+        if path.name == "merged_literature.json":
+            evidence["supplemental_receipt_sha256"] = verify_light_literature(work, state, "supplemental")
+            if digest(evidence["papers"]) != state.get("merged_sha256"):
+                raise ValueError("Accepted merged literature changed")
+        evidence.update(run_id=state["run_id"], review_policy="light")
     verify_external_literature(work, state, evidence["papers"], theory)
     if state.get("reality_first"):
         evidence["reality"] = load_reality(work, state)
@@ -583,12 +731,27 @@ def evidence_hash(work, state, path, theory):
             raise ValueError("Pre-search event comparison changed")
         evidence["event_comparison"] = comparison
     if state.get("research_route") == "B":
-        research = load(work / "research_packet.json")
-        if digest(research) != state["research_packet_sha256"]:
-            raise ValueError("Autonomous research packet changed")
-        verify_external_critical(work, research["exchange"])
+        research = load_research(work, state)
+        if not light:
+            verify_external_critical(work, research["exchange"])
         evidence["research_packet"] = research
     return digest(evidence)
+
+
+def load_research(work, state):
+    research = load(work / "research_packet.json")
+    if digest(research) != state["research_packet_sha256"]:
+        raise ValueError("Autonomous research packet changed")
+    if state.get("review_policy") == "light":
+        comparison = load(work / "event_comparison.json")
+        if (digest(comparison) != state["event_comparison_sha256"]
+                or comparison.get("run_id") != state["run_id"]
+                or comparison.get("input_sha256") != digest(research["event_packet"])
+                or comparison.get("reality_sha256") != digest(load_reality(work, state))
+                or comparison.get("exchange_sha256") != digest(research["exchange"])
+                or digest(load(work / "explanation_exchange.json")) != comparison["exchange_sha256"]):
+            raise ValueError("Research packet or event comparison binding changed")
+    return research
 
 
 def verify_external_critical(work, exchange):
@@ -610,12 +773,19 @@ def record_research(work, state, packet):
     """Accept B's jointly developed artifacts through the existing evidence checks."""
     if state.get("research_route") != "B" or state["status"] != "research_exploration":
         raise ValueError("Only a new 6.0B run accepts an autonomous research packet")
+    light = light_review(work, state)
     comparison = compare_events(packet["event_packet"])
     if comparison["event_count"] < 2:
         raise ValueError("Compare independent action events before the evidence handoff")
     exchange = packet["exchange"]
-    validate_exchange(exchange)
-    if not verify_external_critical(work, exchange):
+    if light:
+        if not all(nonempty_text(exchange.get(key)) for key in
+                   ("expectation", "observation", "initial_explanation", "challenge",
+                    "candidate_question", "research_actor")):
+            raise ValueError("Record the observation, expectation, explanation, alternatives and resulting question")
+    else:
+        validate_exchange(exchange)
+    if not light and not verify_external_critical(work, exchange):
         receipt = exchange["critical_receipt"]
         for kind in ("events", "response"):
             file = (work / receipt[kind]).resolve()
@@ -630,13 +800,16 @@ def record_research(work, state, packet):
             raise ValueError("Independent challenge lacks a completed Codex invocation")
     if not isinstance(exchange.get("search_focus"), str) or not exchange["search_focus"].strip():
         raise ValueError("State the literature search focus")
-    for stage in TASKS:
-        check_topic_reasoning(stage, packet["topic_reasoning"].get(stage, {}), {"verdict": "REVISE"})
+    if not light:
+        for stage in TASKS:
+            check_topic_reasoning(stage, packet["topic_reasoning"].get(stage, {}), {"verdict": "REVISE"})
     validate_issue_plan(packet["issue_plan"])
     candidate = {**state, "status": "reality"}
     record_reality(work, candidate, packet["reality"])
     comparison.update(run_id=state["run_id"], input_sha256=digest(packet["event_packet"]),
                       exchange_sha256=None, reality_sha256=candidate["reality_sha256"], formal_eligible=False)
+    if light:
+        comparison.update(exchange_sha256=digest(exchange), interpretation_status="pending_light_review")
     write(work / "event_comparison.json", comparison)
     write(work / "explanation_exchange.json", exchange)
     candidate.update(status="issue_positioning", exchange_sha256=digest(exchange),
@@ -649,7 +822,14 @@ def record_research(work, state, packet):
 
 def prepare(work, state):
     status = state["status"]
+    light = light_review(work, state)
     if status == "research_exploration":
+        if light:
+            return {"status": status, "theme": state["theme"], "research_route": "B", "review_policy": "light",
+                    "source_instruction": PUBLIC_EVENT_SOURCES,
+                    "instruction": "比较真实事件，在 exchange 写明预期、解释、反例、竞争解释和查证方向。"
+                                   "提交 reality、event_packet、exchange 和 issue_plan。",
+                    "workload": run_mode.verified_run(work)["workload"]}
         return {"status": status, "theme": state["theme"], "research_route": "B",
                 "requirements": TASKS, "source_instruction": PUBLIC_EVENT_SOURCES,
                 "instruction": "自主查证、比较候选、选理论、回看审查意见并重构。成果可反复迭代，各证据及独立反诘须可追溯。",
@@ -657,6 +837,16 @@ def prepare(work, state):
     final = status == "final_review" or state.get("review_phase") == "final"
     path = work / ("merged_literature.json" if final else "initial/literature_matrix.json")
     theory = work / "initial/theories.json"
+    if light:
+        task = {"status": status, "theme": state["theme"], "question": state.get("question"),
+                "research_route": "B", "review_policy": "light", "research_context": load_research(work, state)}
+        if final:
+            task.update(light_review_questions=LIGHT_QUESTIONS, research_method_options=PATHS,
+                        review_instruction=(VERSION / "sociology_review.md").read_text(
+                            encoding="utf-8").partition(LIGHT_REVIEW_HEADING)[2].strip(),
+                        evidence_sha256=evidence_hash(work, state, path, theory),
+                        papers=str(path), theories=str(theory), literature=load(path), theories_context=load(theory))
+        return task
     task = {"status": status, "theme": state["theme"], "question": state.get("question"),
             "existing_v32_tasks": TASKS, "revision_uses_existing_evidence": True}
     task["review_scope"] = {
@@ -694,15 +884,14 @@ def prepare(work, state):
             "量化不可行时检查适用的访谈与网络材料。所有适用路径材料确实不足才归档。"
         )
     if state.get("topic_reasoning_required"):
-        task["independent_sociology_review"] = (VERSION / "sociology_review.md").read_text(encoding="utf-8")
+        task["independent_sociology_review"] = (VERSION / "sociology_review.md").read_text(
+            encoding="utf-8").partition(LIGHT_REVIEW_HEADING)[0]
         task["topic_reasoning_instruction"] = (
             "独立正向审查须提交 topic_reasoning，按 opportunity、question、deepening 分别记录 reasoning。"
             "deepening 须记录 change_kind，只有 academic 可作正向判断。依各阶段任务交代概念、情境与理论增量。"
         )
     if state.get("research_route") == "B":
-        research = load(work / "research_packet.json")
-        if digest(research) != state["research_packet_sha256"]:
-            raise ValueError("Autonomous research packet changed")
+        research = load_research(work, state)
         task.update(research_route="B", research_context=research, review_history=state["history"],
                     research_instruction="继续独立选择论证顺序，比较候选、竞争理论及证据，并逐项回应审查。"
                                          "学术门禁和材料凭证仍须独立通过。")
@@ -722,11 +911,15 @@ def main():
     parser.add_argument("--mode", choices=("dev", "formal"), default="dev")
     parser.add_argument("--theme")
     parser.add_argument("--research-route", choices=("A", "B"), default="A")
+    parser.add_argument("--review-policy", choices=("standard", "light"),
+                        help="Select the review policy at init (default: standard)")
     parser.add_argument("--full-paper", action="store_true")
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--report", type=Path)
     parser.add_argument("--external-batch", type=Path)
     args = parser.parse_args()
+    if args.review_policy is not None and args.command != "init":
+        parser.error("--review-policy is only accepted at init; subsequent commands use the saved policy")
     if args.external_batch and args.command not in {"initial", "supplemental"}:
         parser.error("--external-batch requires initial or supplemental")
     if args.full_paper and (args.command != "init" or args.mode != "dev"):
@@ -734,19 +927,20 @@ def main():
     if args.command == "init":
         if not args.theme:
             parser.error("--theme is required")
-        print(init(args.run_id, args.mode, args.theme, full_paper=args.full_paper, research_route=args.research_route))
+        print(init(args.run_id, args.mode, args.theme, full_paper=args.full_paper, research_route=args.research_route,
+                   review_policy=args.review_policy or "standard"))
         return
     base = run_mode.RUNS if args.mode == "dev" else VERSION / "runs_candidate"
     work = (base / args.run_id).resolve()
     if work.parent != base.resolve():
         raise ValueError("Run escapes its namespace")
-    if args.mode == "dev":
-        run_mode.verified_run(work)
+    manifest = run_mode.verified_run(work) if args.mode == "dev" else None
     state_path = work / "staged_topic.json"
     with job_lock(work):
         state = load(state_path)
         if state["policy_sha256"] != digest(POLICY) or state["mode"] != args.mode or state["run_id"] != args.run_id:
             raise ValueError("Staged policy or run identity changed")
+        light_review(work, state, manifest)
         result = None
         if args.command in ("initial", "supplemental"):
             if args.external_batch:

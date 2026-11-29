@@ -16,3 +16,19 @@
 报告附 sociology_review。value、increment、theory、feasibility、evidence 各为对象，含 judgment（pass/revise/pending/insufficient）和 reason。increment 另填 kind（theory/mechanism/typology/condition/description/none），basis（substantive/overlap/unverified/undetermined）。仅在以已核的直接重叠作确定性否决时用 overlap，并给 neighbors 数组，每项含 url、locator、claim、scope，reading 为 fulltext 或 relevant_body。development 含 disposition（proceed/verify/local_revision/reframe/eliminate）、reason、research_question。保持原 outcome、topic_reasoning、方法回执和证据绑定字段。程序只校验契约，不能替代学术判断。
 学术初审可用 academic_pass 放行一个具备明确候选贡献、已有实质学术深化、但仍待核对近邻覆盖范围的问题。此时增量可标 pending 并写明待核事项；进入补查、归档或冻结前仍须形成正向增量判断。
 保留 3.x 论证字段的确切键名。topic_reasoning.opportunity 与 topic_reasoning.question 各含 reasoning 字符串，topic_reasoning.deepening 含 reasoning 字符串及 change_kind（academic/design_only/unresolved）。使用其他键名的评审报告需退回修正格式，保留原裁决。
+
+## 6.0C（6.0B light 单次轻审模式）
+
+新建实验时使用 `init <run_id> --mode dev --research-route B --review-policy light --theme <主题>`。后续命令读取运行已绑定的策略。按 `prepare → research → initial → supplemental → prepare → review → s08` 推进。正式候选和既有 standard 运行沿用上文。
+
+探索包提交 `reality`、`event_packet`、`exchange`、`issue_plan`。`exchange` 保留 `expectation`、`observation`、`initial_explanation`、`candidate_question`、`research_actor`、`search_focus`。研究者在 `challenge` 写明竞争解释和反例。程序绑定探索包、实际事件比较和查证方向。
+
+补查达到文献要求后，在 S08 前用一个独立调用回答以下三问。报告的 `light_review` 对象中，每项填一个含非空 `conclusion` 的对象。
+
+- `worth_writing` 说明值不值得写，以及最接近的研究已经解释到哪里。
+- `material_support` 说明已有材料能否支撑拟定设计，指出还需核实的缺口。
+- `conclusion_limits` 说明材料最多支持哪类判断，交代适用范围和推断限制。
+
+若用 `outcome=increment` 退回，在 `worth_writing.basis` 选 `substantive` 或 `overlap`。选 `overlap` 时附 `neighbors`，逐项记录近邻的 HTTPS `url`、原文 `locator`、重叠的 `claim`、适用 `scope`，以及 `reading=fulltext` 或 `relevant_body`。
+
+报告提交 `outcome`、`question`、`design`、`research_case`、`method_assessment`、`evidence_sha256`、`model`、`invocation_id`。`research_case` 保留与 `question` 一致的 `core_question`、`context`、`hypotheses_or_propositions`，供 S08 和下游继续使用。方法评估沿用原路径和回执格式。材料待核用 `materials_pending`，待补证后可重新提交终审。程序在终审提交和 S08 冻结时核对已验收的检索回执、合并文献和定性材料原始来源。

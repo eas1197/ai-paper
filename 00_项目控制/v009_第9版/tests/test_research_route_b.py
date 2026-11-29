@@ -1,5 +1,7 @@
 import hashlib
 import json
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 import sys
 import tempfile
@@ -8,6 +10,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import research_experiment
+import staged_topic
+from question_binding import binding
 from staged_topic import (ROOT, digest, evidence_hash, init, load, prepare,
                           record_research, write)
 
@@ -100,6 +104,257 @@ def _fake_manifest(model_calls=6, search_actions=24):
         "11": {"native_search_actions": search_actions},
     }
     return {"workload": workload, "workload_sha256": digest(workload)}
+
+
+def _native_event(url, event_id, snippet):
+    return json.dumps({"type": "item.completed", "item": {"type": "web_search", "id": event_id,
+                      "results": [{"url": url, "snippet": snippet}]}})
+
+
+def _native_literature(offset):
+    def invoke(executable, folder, prompt, schema, **kwargs):
+        papers, events = [], []
+        for number in range(offset, offset + 5):
+            url = f"https://example.org/paper/{number}"
+            excerpt = f"组织派工改变不同制度情境下的劳动分工第{number}条"
+            papers.append({"journal": "社会学研究", "title": f"派工机制的比较研究第{number}篇",
+                           "authors": ["研究者"], "year": 2024, "doi": "",
+                           "relevance": "direct", "relevance_reason": "比较组织派工",
+                           "abstract_summary": excerpt * 5, "abstract_excerpt": excerpt,
+                           "abstract_locator": "摘要", "metadata_url": url, "abstract_url": url})
+            events.append(_native_event(url, f"search_{number}", excerpt))
+        write(folder / "login_status.json", {"chatgpt": True})
+        write(folder / "response.json", {"papers": papers, "unverified": [],
+              "search_notes": [f"THEORY|时间边界|{papers[0]['abstract_url']}|组织规则约束时间"]})
+        (folder / "events.jsonl").write_text("\n".join(events), encoding="utf-8")
+        return 0
+    return invoke
+
+
+def _material_report(work, task):
+    question = task["question"]
+    directory = work / "qualitative/attempt_001"
+    material = {"url": "https://example.org/interview", "path": "online_qualitative",
+                "kind": "actor_statement", "locator": "paragraph 3", "access": "public",
+                "date": "2024", "subject": "worker", "context": "urban workplace",
+                "relation": "dispatch", "limits": "single account"}
+    write(directory / "conversion.json", {"new_question": question})
+    write(directory / "response.json", {"materials": [material], "search_notes": [], "gaps": []})
+    raw_event = directory / "events.jsonl"
+    raw_event.write_text(_native_event(material["url"], "web_1", "First-person statement"), encoding="utf-8")
+    material_id = digest(material)[:16]
+    receipt = directory / "material_receipt.json"
+    write(receipt, {"run_id": work.name, "status": "pending_independent_review", "tool_events": 1,
+                    "conversion_sha256": digest(load(directory / "conversion.json")),
+                    "events_sha256": staged_topic.sha(raw_event),
+                    "response_sha256": staged_topic.sha(directory / "response.json"),
+                    "materials": [dict(material, event_id="web_1", material_id=material_id)],
+                    "excluded": [], "notes": [], "gaps": [],
+                    "formal_eligible": False, "material_kind": "qualitative_empirical"})
+    paths = {name: {"status": "not_applicable", "reason": "Outside this design"} for name in staged_topic.PATHS}
+    paths["online_qualitative"] = {"status": "ready", "reason": "Located public account", "access": "verified",
+                                   "search_attempt": directory.name, "receipt_sha256": staged_topic.sha(receipt),
+                                   "materials": [material_id], "approach": "public_text"}
+    return {"outcome": "pass", "question": question, "design": "Compare publicly documented processes",
+            "research_case": {"core_question": question, "context": "Workplaces in public accounts",
+                              "hypotheses_or_propositions": ["Dispatch rules can limit time gains"]},
+            "method_assessment": {"paths": paths, "selected": "online_qualitative"},
+            "model": "gpt-6.2-sol", "invocation_id": "light-review-1", "evidence_sha256": task["evidence_sha256"],
+            "light_review": {"worth_writing": {"conclusion": "Worth comparing dispatch rules"},
+                             "material_support": {"conclusion": "Sufficient for a bounded comparison"},
+                             "conclusion_limits": {"conclusion": "No prevalence or causal estimate"}}}
+
+
+class LightReviewTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(dir=ROOT)
+        self.addCleanup(temporary.cleanup)
+        self.base = Path(temporary.name)
+        running = patch("staged_topic.run_mode.RUNS", self.base / "runs")
+        running.start()
+        self.addCleanup(running.stop)
+        self.work = self.base / "runs" / "light_run"
+        self.state = self.work / "staged_topic.json"
+
+    def cli(self, command, *args, run_id="light_run"):
+        with patch.object(sys, "argv", ["staged_topic.py", command, run_id, *map(str, args)]), redirect_stdout(StringIO()) as out:
+            staged_topic.main()
+        if command != "init":
+            return json.loads(out.getvalue())
+
+    def submit(self, command, packet):
+        path = self.base / f"{command}.json"
+        write(path, packet)
+        return self.cli(command, "--report", path)
+
+    def literature(self, phase, offset, *, run_id="light_run"):
+        with patch("codex_literature.cli_executable", return_value="unused"), \
+             patch("codex_literature.invoke", side_effect=_native_literature(offset)):
+            return self.cli(phase, run_id=run_id)
+
+    def external_literature(self, phase, offset):
+        source = self.base / f"input_{phase}"
+        source.mkdir()
+        _native_literature(offset)(None, source, None, None)
+        batch = load(source / "response.json")
+        snapshots = []
+        for index, paper in enumerate(batch["papers"]):
+            path = source / f"snapshot_{index}.txt"
+            path.write_text(paper["abstract_excerpt"] + " 时间边界 组织规则约束时间", encoding="utf-8")
+            snapshots.append({"url": paper["abstract_url"], "file": path.name, "sha256": staged_topic.sha(path)})
+        report = source / "external_batch.json"
+        write(report, dict(batch, snapshots=snapshots))
+        return self.cli(phase, "--external-batch", report)
+
+    def ready_for_review(self, *, external=False):
+        self.cli("init", "--theme", "Commute", "--research-route", "B", "--review-policy", "light")
+        self.assertEqual(self.cli("prepare")["review_policy"], "light")
+        packet = _sample_research_packet(self.work)
+        for key in ("critical_actor", "critical_receipt"):
+            packet["exchange"].pop(key)
+        packet.pop("topic_reasoning")
+        self.assertEqual(self.submit("research", packet)["status"], "initial")
+        literature = self.external_literature if external else self.literature
+        self.assertEqual(literature("initial", 0)["status"], "supplemental")
+        self.assertEqual(load(self.state)["initial_sha256"],
+                         digest(load(self.work / "initial/literature_matrix.json")))
+        self.assertEqual(literature("supplemental", 5)["status"], "final_review")
+        task = self.cli("prepare")
+        self.assertEqual(task["light_review_questions"], list(staged_topic.LIGHT_QUESTIONS))
+        self.assertNotIn("topic_reasoning_instruction", task)
+        return _material_report(self.work, task)
+
+    def test_light_end_to_end_and_question_binding(self):
+        report = self.ready_for_review()
+        self.assertEqual(self.submit("review", report)["status"], "s08_ready")
+        self.assertEqual(self.cli("s08")["status"], "frozen")
+        frozen = load(self.work / "s08_topic.json")
+        self.assertEqual(frozen["review_sha256"], digest(report))
+        self.assertEqual(len(load(self.state)["history"]), 1)
+        directory = self.work / "qualitative_framework/attempt_001"
+        write(directory / "framework.json", {"core_question": report["question"]})
+        write(directory / "conversion.json", {"new_question": report["question"], "core_question": report["question"]})
+        for name in ("events.jsonl", "response.json"):
+            (directory / name).write_text("later framework evidence", encoding="utf-8")
+        write(directory / "material_receipt.json", {"run_id": self.work.name, "phase": "framework_collection",
+              "framework_sha256": digest(load(directory / "framework.json")),
+              "conversion_sha256": digest(load(directory / "conversion.json")),
+              "events_sha256": staged_topic.sha(directory / "events.jsonl"),
+              "response_sha256": staged_topic.sha(directory / "response.json")})
+        self.assertEqual(binding(self.work, directory)["specific_question"], report["question"])
+
+    def test_light_rechecks_external_snapshot_at_freeze(self):
+        report = self.ready_for_review(external=True)
+        self.assertEqual(self.submit("review", report)["status"], "s08_ready")
+        snapshot = self.work / "supplemental/batch_001/snapshot_0.txt"
+        original = snapshot.read_bytes()
+        snapshot.write_bytes(original + b" changed")
+        with self.assertRaisesRegex(ValueError, "supplemental literature receipt"):
+            self.cli("s08")
+        snapshot.write_bytes(original)
+        self.assertEqual(self.cli("s08")["status"], "frozen")
+
+    def test_light_pending_materials_cannot_freeze(self):
+        report = self.ready_for_review()
+        report["outcome"] = "materials_pending"
+        report["light_review"]["material_support"]["conclusion"] = "Access still needs verification"
+        report["method_assessment"]["selected"] = None
+        report["method_assessment"]["paths"]["online_qualitative"] = {"status": "unknown", "reason": "Access unclear"}
+        self.assertEqual(self.submit("review", report)["status"], "materials_pending")
+        self.assertEqual(self.cli("prepare")["evidence_sha256"], report["evidence_sha256"])
+        with self.assertRaisesRegex(ValueError, "final positive"):
+            self.cli("s08")
+        self.assertFalse((self.work / "s08_topic.json").exists())
+
+    def test_light_requires_three_conclusions_and_overlap_location(self):
+        report = self.ready_for_review()
+        with self.assertRaisesRegex(ValueError, "conclusion_limits"):
+            self.submit("review", dict(report, light_review=dict(report["light_review"], conclusion_limits={})))
+        worth = report["light_review"]["worth_writing"]
+        worth["basis"] = "overlap"
+        report["outcome"] = "increment"
+        with self.assertRaisesRegex(ValueError, "near-neighbor"):
+            self.submit("review", report)
+        worth["neighbors"] = [{"url": "https://example.org/paper", "locator": "section 3",
+                               "claim": "Shared mechanism", "scope": "Same institutional setting",
+                               "reading": "relevant_body"}]
+        self.assertEqual(self.submit("review", report)["status"], "S05")
+
+    def test_light_rejects_forged_material_and_literature_at_review_and_freeze(self):
+        report = self.ready_for_review()
+        receipt_path = self.work / "qualitative/attempt_001/material_receipt.json"
+        original = receipt_path.read_bytes()
+        forged = load(receipt_path)
+        forged["materials"][0]["url"] = "https://example.org/never-seen"
+        write(receipt_path, forged)
+        decision = report["method_assessment"]["paths"]["online_qualitative"]
+        decision["receipt_sha256"] = staged_topic.sha(receipt_path)
+        with self.assertRaisesRegex(ValueError, "original source receipt"):
+            self.submit("review", report)
+        receipt_path.write_bytes(original)
+        decision["receipt_sha256"] = staged_topic.sha(receipt_path)
+
+        merged = self.work / "merged_literature.json"
+        original = merged.read_bytes()
+        write(merged, dict(load(merged), rows=[]))
+        with self.assertRaisesRegex(ValueError, "merged literature changed"):
+            self.submit("review", report)
+        merged.write_bytes(original)
+        self.submit("review", report)
+        for relative, error in (
+                ("initial/batch_001/events.jsonl", "initial literature receipt"),
+                ("supplemental/batch_001/response.json", "supplemental literature receipt"),
+                ("qualitative/attempt_001/events.jsonl", "raw evidence has changed"),
+                ("event_comparison.json", "event comparison changed")):
+            with self.subTest(relative=relative):
+                path = self.work / relative
+                original = path.read_bytes()
+                path.write_bytes(original + b" ")
+                if relative == "event_comparison.json":
+                    write(path, dict(load(path), run_id="different"))
+                with self.assertRaisesRegex(ValueError, error):
+                    self.cli("s08")
+                self.assertFalse((self.work / "s08_topic.json").exists())
+                path.write_bytes(original)
+        self.assertEqual(self.cli("s08")["status"], "frozen")
+
+    def test_policy_binding_and_standard_compatibility(self):
+        for args in (("--mode", "formal", "--research-route", "B"), ("--research-route", "A")):
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                self.cli("init", "--theme", "Commute", "--review-policy", "light", *args)
+        self.cli("init", "--theme", "Commute", "--research-route", "B", "--review-policy", "light")
+        with self.assertRaises(FileExistsError):
+            self.cli("init", "--theme", "Commute", "--research-route", "B")
+        with redirect_stdout(StringIO()), patch("sys.stderr", StringIO()), self.assertRaises(SystemExit):
+            self.cli("prepare", "--review-policy", "standard")
+        state = load(self.state)
+        state.pop("review_policy")
+        write(self.state, state)
+        with self.assertRaisesRegex(ValueError, "policy changed"):
+            self.cli("prepare")
+
+        self.cli("init", "--theme", "Commute", run_id="standard_a")
+        path_a = self.work.parent / "standard_a/staged_topic.json"
+        self.assertEqual(load(path_a)["review_policy"], "standard")
+        for legacy in (False, True):
+            if legacy:
+                standard_a = load(path_a)
+                standard_a.pop("review_policy")
+                write(path_a, standard_a)
+            task = self.cli("prepare", run_id="standard_a")
+            self.assertEqual(task["status"], "reality")
+            self.assertIn("independent_sociology_review", task)
+            self.assertNotIn("6.0B light", task["independent_sociology_review"])
+
+        self.cli("init", "--theme", "Commute", "--research-route", "B", run_id="standard_b")
+        work_b = self.work.parent / "standard_b"
+        standard_b = load(work_b / "staged_topic.json")
+        standard_b.pop("review_policy")
+        packet = _sample_research_packet(work_b)
+        record_research(work_b, standard_b, packet)
+        write(work_b / "staged_topic.json", standard_b)
+        self.assertEqual(self.literature("initial", 0, run_id="standard_b")["status"], "preliminary_review")
+        self.assertIn("topic_reasoning_instruction", self.cli("prepare", run_id="standard_b"))
 
 
 class ResearchRouteBTest(unittest.TestCase):
