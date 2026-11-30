@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "04_议题文献与现实/v012_第12版/tools"),
                 str(ROOT / "00_项目控制/v007_第7版/tools"),
                 str(ROOT / "00_项目控制/v009_第9版/tools")]
-from event_protocol import PUBLIC_EVENT_SOURCES
+from event_protocol import EVERYDAY_ACCOUNTS, PUBLIC_EVENT_SOURCES
 from method_paths import select_method, verify_material_review
 from native_library import registry
 from run_mode import verified_run
@@ -26,11 +26,15 @@ PATHS = {"secondary_interviews", "online_qualitative"}
 FIELDS = ("url", "date", "subject", "context", "kind", "path", "locator", "relation", "limits", "access")
 
 
-def schema():
+def schema(*, firsthand=False):
     item = {"type": "object", "required": list(FIELDS), "additionalProperties": False,
             "properties": {key: {"type": "string"} for key in FIELDS}}
     item["properties"]["kind"]["enum"] = sorted(KINDS - {"researcher_inference"})
     item["properties"]["path"]["enum"] = sorted(PATHS)
+    if firsthand:
+        for key in ("action", "result"):
+            item["required"].append(key)
+            item["properties"][key] = {"type": "string"}
     return {"type": "object", "required": ["materials", "search_notes", "gaps"],
             "additionalProperties": False, "properties": {
                 "materials": {"type": "array", "items": item},
@@ -157,6 +161,7 @@ def main():
         return
     packet = load(args.conversion)
     validate_conversion(packet)
+    firsthand = manifest.get("firsthand_observation")
     framework = load(args.framework) if args.framework else None
     if framework:
         validate_framework(framework)
@@ -201,23 +206,34 @@ def main():
     write(folder / "conversion.json", packet)
     if framework:
         write(folder / "framework.json", framework)
-    write(folder / "response.schema.json", schema())
+    write(folder / "response.schema.json", schema(firsthand=firsthand))
     prompt = (
         "只使用原生实时网页搜索和打开，不用命令、文件、账户登录或爬虫。"
         f"核心问题：{packet['core_question']}。定性问题：{packet['new_question']}。"
         f"场域：{packet['context']}。最多 {budget['native_search_actions']} 次工具动作。"
-        "分别检索公开深度报道与二手访谈、公开网络互动及可核验的制度和事件资料。"
         "优先查行动过程并找反例，记录访问边界。报道中的行动者陈述、记者转述、规则和实际行为分开。"
         "仅概述公开内容，不提供个人姓名、账号或可识别未成年人的信息；不抄写原文。"
         "不把规则或研究者推测当行为。说明不符合预期、来源差异和缺失。"
         "输出最多八条材料，区分可公开阅览和研究用途许可尚待核实。记录两路径的搜索词、"
         "核过的来源及失败，不将网页阅读称作民族志。"
     )
+    if firsthand:
+        prompt += (
+            EVERYDAY_ACCOUNTS
+            + "先检索公开平台的当事人原帖与互动，再查补充来源。"
+            "亲历材料填写 context、action、result。辅助材料按原页面如实填写，未涉及的行动或结果留空。"
+            "保留能修正已有框架的材料，无需当事人使用研究术语。"
+            "保留与问题相关的行动过程、差异和反例，区分原帖自述与新闻中的引语。"
+            "仅原始公开网络自述标为 online_qualitative / actor_statement。"
+            "在 search_notes 逐条记录先查过的亲历来源、查询词及访问结果。无可用自述时在 gaps 说明缺口。"
+        )
+    else:
+        prompt += "分别检索公开深度报道与二手访谈、公开网络互动及可核验的制度和事件资料。"
+        prompt += PUBLIC_EVENT_SOURCES
     if framework:
         needs = [f"{item['name']}：{item['needed_material']}" for item in framework["dimensions"]]
         prompt += (f"本轮是框架形成后的定向材料收集。核心概念：{framework['core_concept']}。"
                    f"各维度所需材料：{'；'.join(needs)}。优先找反例与竞争机制，不限于初查材料。")
-    prompt += PUBLIC_EVENT_SOURCES
     if args.event_focus:
         prompt += "本轮集中追查亲历事件的互动、决策、理由与结果，缺失写明。"
     try:
@@ -226,6 +242,17 @@ def main():
         if code:
             raise RuntimeError(f"Codex CLI returned {code}")
         result = read_materials(folder, budget["native_search_actions"])
+        if firsthand:
+            primary = [row["material_id"] for row in result["materials"]
+                       if row["path"] == "online_qualitative" and row["kind"] == "actor_statement"
+                       and all(isinstance(row.get(key), str) and row[key].strip()
+                               for key in ("action", "result"))]
+            if not any(isinstance(note, str) and note.strip() for note in result["notes"]):
+                raise ValueError("Record the firsthand search and its access outcomes")
+            if not primary and not any(isinstance(gap, str) and gap.strip() for gap in result["gaps"]):
+                raise ValueError("Explain why no traceable firsthand accounts were retained")
+            result["firsthand_search"] = {"material_ids": primary,
+                                          "phase": "framework_collection" if framework else "preliminary"}
     except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
         write(folder / "material_receipt.json", {"status": "search_incomplete", "reason": str(exc)})
         raise

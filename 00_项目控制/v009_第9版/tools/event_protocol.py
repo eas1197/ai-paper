@@ -13,6 +13,45 @@ PUBLIC_EVENT_SOURCES = (
     "缺少可核验亲历材料时记录缺口。"
 )
 
+EVERYDAY_ACCOUNTS = (
+    "默认检索平台为豆瓣、微博、知乎、贴吧、小黑盒，平台之间没有固定优先级。"
+    "平台不可访问时记录原因并切换其他平台，只使用公开可访问内容，不登录或绕过限制。"
+    "优先找普通人亲述的具体生活经历，包括行动、人际互动、关系变化、选择、困惑及结果。"
+    "优先保留交代具体情境、行动经过和实际结果的原帖与相关评论互动，区分原帖、评论者自述和转述。"
+    "抽象观点、新闻转载和一般热点评论不算亲历。新闻、政策及统计主要用于补充和事实核验。"
+    "记录原文定位、访问结果与证据边界，避免收录可识别个人的信息。"
+)
+
+FIRSTHAND_OBSERVATION = EVERYDAY_ACCOUNTS + (
+    "用原生网页搜索广泛浏览日常生活。观察不限定领域，不要求当事人讨论社会学，"
+    "也不按既有学术概念、宏观问题或热点筛选。"
+    "比较多个独立事件的共同条件、行为差异、反常或矛盾，先写经验疑问，再做概念化和理论深化。"
+)
+
+
+def firsthand_events(reality, comparison, source_urls):
+    """Link independently described events to the original firsthand accounts."""
+    sources = set()
+    for source in reality["sources"]:
+        url = source["url"]
+        parsed = urlsplit(url)
+        if (source["kind"] == "firsthand_account" and parsed.scheme == "https" and parsed.hostname
+                and all(isinstance(source.get(key), str) and source[key].strip()
+                        for key in ("locator", "context", "action", "result"))):
+            sources.add(url)
+
+    events = {}
+    for event in comparison["events"]:
+        facts = event["retained_facts"] + event["uncertain_facts"]
+        urls = {source_urls[fact["source_id"]] for fact in facts
+                if fact["status"] in {"single_account", "corroborated"}}
+        if urls & sources:
+            events[event["identity"]] = urls & sources
+    if len(events) < 2 or len(set().union(*events.values())) < 2:
+        raise ValueError("Compare independent events grounded in distinct public firsthand accounts")
+    return events
+
+
 OBSERVATION = (
     "优先找真实事件和行动过程。观察事件、互动、决策和认知；这些是观察角度，不是论文章节。"
     "比较现实与有依据的预期，保留证据边界；允许具有独立价值的正常现象。"

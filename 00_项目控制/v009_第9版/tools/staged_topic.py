@@ -25,7 +25,8 @@ from provider_receipts import contained, external_receipt
 from collect_common import digest, load, normalize, sha, write
 from native_receiving import receive
 from method_paths import PATHS, select_method, verify_material_review
-from event_protocol import OBSERVATION, PUBLIC_EVENT_SOURCES, compare_events, validate_exchange
+from event_protocol import (FIRSTHAND_OBSERVATION, OBSERVATION, PUBLIC_EVENT_SOURCES,
+                            compare_events, firsthand_events, validate_exchange)
 
 POLICY = load(VERSION / "search_policy.json")
 SCHEMA = ROOT / REGISTRY["modules"]["04"] / "templates/native_response.schema.json"
@@ -110,6 +111,7 @@ def init(run_id, mode, theme, *, full_paper=False, research_route="A", review_po
         write(work / "run_manifest.json", manifest)
     write(work / "staged_topic.json", state)
     return work
+        state["firsthand_observation"] = manifest["firsthand_observation"] = True
 
 
 def light_review(work, state, manifest=None):
@@ -125,6 +127,7 @@ def light_review(work, state, manifest=None):
             raise ValueError("Staged review policy changed")
         return True
     if manifest and "staged_review_policy" in manifest:
+                or state.get("firsthand_observation") != manifest.get("firsthand_observation")
         raise ValueError("Staged review policy changed")
     return False
 
@@ -479,6 +482,21 @@ def validate_light_report(report):
     worth = assessment["worth_writing"]
     if report["outcome"] == "increment" and worth.get("basis") not in {"overlap", "substantive"}:
         raise ValueError("Specify the verified basis of an increment rejection")
+def validate_question_origin(report, events):
+    origin = report.get("light_review", {}).get("question_origin")
+    if (not isinstance(origin, dict) or origin.get("verdict") not in
+            {"action_derived", "news_framed", "insufficient"}
+            or not nonempty_text(origin.get("conclusion"))):
+        raise ValueError("Independently assess how the evidence generated the question")
+    if origin["verdict"] == "action_derived":
+        ids = origin.get("event_ids")
+        if (not isinstance(ids, list) or not all(isinstance(item, str) and item in events for item in ids)
+                or len(set(ids)) < 2 or len(set().union(*(events[item] for item in ids))) < 2):
+            raise ValueError("Ground the origin judgment in distinct firsthand events")
+    elif report["outcome"] in {"pass", "missing_data", "materials_pending"}:
+        raise ValueError("Revise the question before accepting its academic value")
+
+
     if worth.get("basis") == "overlap":
         neighbors = worth.get("neighbors")
         if not isinstance(neighbors, list) or not neighbors or any(
@@ -540,6 +558,11 @@ def review(work, state, report):
     outcome = report["outcome"]
     if not light and state.get("topic_reasoning_required") and outcome != "technical":
         validate_sociology_review(report)
+        if state.get("firsthand_observation"):
+            packet = load_research(work, state)
+            event_packet = packet["event_packet"]
+            validate_question_origin(report, firsthand_events(
+                packet["reality"], compare_events(event_packet), event_packet["sources"]))
     if not light and state.get("topic_reasoning_required") and outcome in {"academic_pass", "pass", "missing_data", "materials_pending"}:
         bundles = report.get("topic_reasoning", {})
         for stage in TASKS:
@@ -820,13 +843,24 @@ def record_research(work, state, packet):
 
 
 
+    if state.get("firsthand_observation"):
+        firsthand_events(packet["reality"], comparison, packet["event_packet"]["sources"])
+        if not nonempty_text(exchange.get("empirical_comparison")):
+            raise ValueError("Explain how the event comparison generated the empirical question before theorizing")
 def prepare(work, state):
     status = state["status"]
     light = light_review(work, state)
     if status == "research_exploration":
         if light:
-            return {"status": status, "theme": state["theme"], "research_route": "B", "review_policy": "light",
-                    "source_instruction": PUBLIC_EVENT_SOURCES,
+            firsthand = state.get("firsthand_observation")
+            return {"status": status, **({} if firsthand else {"theme": state["theme"]}),
+                    "research_route": "B", "review_policy": "light",
+                    "source_instruction": FIRSTHAND_OBSERVATION if state.get("firsthand_observation") else PUBLIC_EVENT_SOURCES,
+                    "observation_contract": (
+                        "在 reality.sources 为亲历记录标注 kind=firsthand_account，并填写 locator、context、action、result。"
+                        "在 event_packet 以 source_id 连接不同事件的当事人自述。"
+                        "exchange.empirical_comparison 写明比较怎样生成概念化之前的经验疑问。"
+                        if state.get("firsthand_observation") else None),
                     "instruction": "比较真实事件，在 exchange 写明预期、解释、反例、竞争解释和查证方向。"
                                    "提交 reality、event_packet、exchange 和 issue_plan。",
                     "workload": run_mode.verified_run(work)["workload"]}
@@ -862,6 +896,14 @@ def prepare(work, state):
         task["observation_instruction"] = OBSERVATION
         task["critical_instruction"] = "反方质疑解释的前提、找反例与竞争机制，可以提出独立候选题。独立审查另做学术判断与放行。"
         if state.get("exchange_sha256"):
+            if state.get("firsthand_observation"):
+                task["light_review_questions"] = (*LIGHT_QUESTIONS, "question_origin")
+                task["question_origin_instruction"] = (
+                    "独立复查原帖与评论互动、生活情境、行动经过、实际结果及事件独立性。说明共同条件、行动差异或矛盾如何导出问句，"
+                    "核对问句是否由既有概念、学科议题、社会热点或新闻框架先行设定。提交 light_review.question_origin，"
+                    "含 verdict（action_derived、news_framed 或 insufficient）、conclusion 和 event_ids。"
+                    "来源或生成过程不足时退回修改。"
+                )
             task["exchange"] = load(work / "explanation_exchange.json")
             task["theory_dialogue_instruction"] = (
                 "比较已读文献如何解释当前事件、自主解释与反方机制在何处一致或分歧、"
