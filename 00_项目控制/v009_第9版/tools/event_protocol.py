@@ -47,8 +47,8 @@ def firsthand_events(reality, comparison, source_urls):
                 if fact["status"] in {"single_account", "corroborated"}}
         if urls & sources:
             events[event["identity"]] = urls & sources
-    if len(events) < 2 or len(set().union(*events.values())) < 2:
-        raise ValueError("Compare independent events grounded in distinct public firsthand accounts")
+    if not events:
+        raise ValueError("Record a traceable public firsthand observation")
     return events
 
 

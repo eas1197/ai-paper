@@ -112,6 +112,7 @@ def init(run_id, mode, theme, *, full_paper=False, research_route="A", review_po
     write(work / "staged_topic.json", state)
     return work
         state["firsthand_observation"] = manifest["firsthand_observation"] = True
+        state["candidate_screening"] = manifest["candidate_screening"] = True
 
 
 def light_review(work, state, manifest=None):
@@ -128,6 +129,7 @@ def light_review(work, state, manifest=None):
         return True
     if manifest and "staged_review_policy" in manifest:
                 or state.get("firsthand_observation") != manifest.get("firsthand_observation")
+                or state.get("candidate_screening") != manifest.get("candidate_screening")
         raise ValueError("Staged review policy changed")
     return False
 
@@ -491,8 +493,8 @@ def validate_question_origin(report, events):
     if origin["verdict"] == "action_derived":
         ids = origin.get("event_ids")
         if (not isinstance(ids, list) or not all(isinstance(item, str) and item in events for item in ids)
-                or len(set(ids)) < 2 or len(set().union(*(events[item] for item in ids))) < 2):
-            raise ValueError("Ground the origin judgment in distinct firsthand events")
+                or not ids):
+            raise ValueError("Ground the origin judgment in traceable firsthand observations")
     elif report["outcome"] in {"pass", "missing_data", "materials_pending"}:
         raise ValueError("Revise the question before accepting its academic value")
 
@@ -798,8 +800,6 @@ def record_research(work, state, packet):
         raise ValueError("Only a new 6.0B run accepts an autonomous research packet")
     light = light_review(work, state)
     comparison = compare_events(packet["event_packet"])
-    if comparison["event_count"] < 2:
-        raise ValueError("Compare independent action events before the evidence handoff")
     exchange = packet["exchange"]
     if light:
         if not all(nonempty_text(exchange.get(key)) for key in
@@ -808,6 +808,40 @@ def record_research(work, state, packet):
             raise ValueError("Record the observation, expectation, explanation, alternatives and resulting question")
     else:
         validate_exchange(exchange)
+def screen_candidate_questions(exchange, events):
+    screening = exchange.get("candidate_screening")
+    if not isinstance(screening, dict) or not nonempty_text(screening.get("comparison_reason")):
+        raise ValueError("Explain the comparative judgment before literature search")
+    candidates = screening.get("candidates")
+    if not isinstance(candidates, list):
+        raise ValueError("Record the questions considered during screening")
+    selected = screening.get("selected_question")
+    if selected is None and not candidates:
+        # Observations with no common basis can stop before generating questions.
+        return False
+    questions = set()
+    for row in candidates:
+        if not isinstance(row, dict) or not all(nonempty_text(row.get(key)) for key in (
+                "question", "common_basis", "mechanism", "explanatory_value", "decision_reason")):
+            raise ValueError("For each candidate record its common basis, mechanism and explanatory value")
+        key = normalize(row["question"])
+        if not key or key in questions:
+            raise ValueError("Compare distinct candidate questions")
+        questions.add(key)
+        ids = row.get("event_ids")
+        if (not isinstance(ids, list) or not all(isinstance(item, str) and item in events for item in ids)
+                or not ids):
+            raise ValueError("Each question needs a traceable firsthand observation")
+    if len(questions) < 2:
+        raise ValueError("Compare at least two distinct questions from the observation set")
+    if selected is None:
+        return False
+    if (not nonempty_text(selected) or selected != exchange.get("candidate_question")
+            or selected not in [row["question"] for row in candidates]):
+        raise ValueError("Literature search must follow the selected candidate")
+    return True
+
+
     if not light and not verify_external_critical(work, exchange):
         receipt = exchange["critical_receipt"]
         for kind in ("events", "response"):
@@ -817,6 +851,18 @@ def record_research(work, state, packet):
             if hashlib.sha256(file.read_bytes()).hexdigest() != receipt[f"{kind}_sha256"]:
                 raise ValueError("Independent challenge receipt changed")
         calls = [json.loads(line) for line in (work / receipt["events"]).read_text(
+    if state.get("candidate_screening"):
+        screening = exchange.get("candidate_screening")
+        if isinstance(screening, dict) and screening.get("selected_question") is None and screening.get("candidates") == []:
+            events = {}
+        else:
+            events = firsthand_events(packet["reality"], comparison, packet["event_packet"]["sources"])
+        if not screen_candidate_questions(exchange, events):
+            write(work / "research_packet.json", packet)
+            state.update(status="exploration_closed", research_packet_sha256=digest(packet))
+            return
+    if not state.get("candidate_screening") and comparison["event_count"] < 2:
+        raise ValueError("Compare independent action events before the evidence handoff")
             encoding="utf-8-sig").splitlines()]
         if ([row["thread_id"] for row in calls if row["type"] == "thread.started"] != [exchange["critical_actor"]]
                 or not any(row["type"] == "turn.completed" for row in calls)):
@@ -861,17 +907,51 @@ def prepare(work, state):
                         "在 event_packet 以 source_id 连接不同事件的当事人自述。"
                         "exchange.empirical_comparison 写明比较怎样生成概念化之前的经验疑问。"
                         if state.get("firsthand_observation") else None),
-                    "instruction": "比较真实事件，在 exchange 写明预期、解释、反例、竞争解释和查证方向。"
-                                   "提交 reality、event_packet、exchange 和 issue_plan。",
+                    "instruction": (
+                        "提交一个 JSON 对象，含 reality、event_packet、exchange、issue_plan。"
+                        "reality 含 phenomenon、search_focus、sources；每个来源含 url、kind、supports、limits。"
+                        "event_packet 是对象，含 sources（来源 ID 到 URL 的字典）、events（数组）、sensitivity。"
+                        "每个事件含 identity（事件 ID，与候选的 event_ids 逐字对应）和 facts，每条事实含 source_id、statement、use、key（布尔值）、status"
+                        "（single_account、corroborated、unverified、contradicted 或 inference）。"
+                        "exchange 内填写 expectation、observation、initial_explanation、challenge、research_actor、"
+                        "candidate_question、search_focus，均为非空文字；challenge 写反例及竞争解释。"
+                        "issue_plan 另填 issue、why、object_search、issue_search、theory_search。"
+                    ),
                     "workload": run_mode.verified_run(work)["workload"]}
         return {"status": status, "theme": state["theme"], "research_route": "B",
                 "requirements": TASKS, "source_instruction": PUBLIC_EVENT_SOURCES,
+    if status == "exploration_closed":
+        packet = load(work / "research_packet.json")
+        if digest(packet) != state["research_packet_sha256"]:
+            raise ValueError("Closed research packet changed")
+        return {"status": status, "candidate_screening": packet["exchange"]["candidate_screening"]}
                 "instruction": "自主查证、比较候选、选理论、回看审查意见并重构。成果可反复迭代，各证据及独立反诘须可追溯。",
                 "workload": run_mode.verified_run(work)["workload"]}
     final = status == "final_review" or state.get("review_phase") == "final"
     path = work / ("merged_literature.json" if final else "initial/literature_matrix.json")
     theory = work / "initial/theories.json"
     if light:
+                    **({"candidate_screening_instruction": (
+                        "先从同组材料开放探索多个真正不同的解释问题。留意社会关系、规范期待、行动逻辑、"
+                        "资源与权力如何形成和改变。材料可以共同启发问题，无须具有同类结果；分别说明各条材料的作用和缺口。"
+                        "区分四层：现实疑问用日常语言说清生活中哪里令人困惑；"
+                        "核心学术问题用含义明确的学术概念提出需要解释的社会关系、行动机制或理论关系；"
+                        "具体研究问题把该问题落实到可观察的经验情境；研究设计另写未来如何比较、取证和检验反例。"
+                        "核心学术问题原则上用一句简洁、明确、自然的完整问句。让没读过原帖的人直接知道研究谁或什么关系、"
+                        "发生了什么、哪一点需要解释。问句只留理解问题所必需的限定，把操作化定义、观察指标和复杂样本条件留在研究设计。"
+                        "保留能准确指认社会关系或机制的学术概念，删去空泛术语、套话和概念堆叠。"
+                        "仅把现实疑问换成更正式的措辞，仍未形成核心学术问题。"
+                        "具体研究问题同样能独立读懂，以交代经验场景所需的信息为限。以解释价值判断学术性。"
+                        "用竞争解释或适用条件说明抽象化增加了什么认识。只换词、扩大范围或排序行动步骤不足以提升问题。"
+                        "查文献前按解释价值、理论潜力和可能的反例比较各题；初始材料强弱是线索，正式可比性与证据充分性留到设计评估。"
+                        "在 exchange.candidate_screening 填写 candidates、selected_question、comparison_reason。"
+                        "每个候选保留 question（具体研究问题）、event_ids、common_basis、mechanism、explanatory_value 和 decision_reason，"
+                        "并写 empirical_puzzle（现实疑问）、academic_question（核心学术问题）、design（研究设计）。"
+                        "common_basis 说明材料各自怎样启发问题以及能否比较。event_ids 只引用真正提供线索的材料。"
+                        "把入选核心学术问题另记为 exchange.academic_question。"
+                        "若全部平庸则 selected_question 为 null；无可用观察线索也可提交空 candidates 并说明理由。"
+                        "有入选题时 selected_question 与 candidate_question 一致。"
+                    )} if state.get("candidate_screening") else {}),
         task = {"status": status, "theme": state["theme"], "question": state.get("question"),
                 "research_route": "B", "review_policy": "light", "research_context": load_research(work, state)}
         if final:
@@ -902,6 +982,13 @@ def prepare(work, state):
                     "独立复查原帖与评论互动、生活情境、行动经过、实际结果及事件独立性。说明共同条件、行动差异或矛盾如何导出问句，"
                     "核对问句是否由既有概念、学科议题、社会热点或新闻框架先行设定。提交 light_review.question_origin，"
                     "含 verdict（action_derived、news_framed 或 insufficient）、conclusion 和 event_ids。"
+                    "核对经验疑问、核心学术问题、具体研究问题和设计之间的推导，以及淘汰理由。"
+                    "脱离原帖读一次核心学术问句和具体研究问句，判断对象、现象和待解释之处是否清楚。"
+                    "核心学术问题原则上是一句完整问句；如操作定义、指标或复杂限定妨碍理解，指出哪些应移入设计。"
+                    "辨别核心问句是否只是复述现实疑问，所用学术概念是否准确指向待解释的关系或机制。"
+                    "保留有明确分析含义的概念，指出空泛术语、套话和概念堆叠。"
+                    "按解释价值评价问题，并在原审查意见中说明表达问题。"
+                    "分别判断来源是否真实启发了问题与正式设计材料是否可比、充分；后两项在 material_support 判断。"
                     "来源或生成过程不足时退回修改。"
                 )
             task["exchange"] = load(work / "explanation_exchange.json")
