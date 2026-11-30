@@ -265,12 +265,30 @@ def native_provider(role, request, folder):
             "返回摘要中的主张及引文台账；沿用章节已有标记和条目。不得重写章节或返回参考文献节。"
             "使用 task.pack_id。"
         )
+    instruction += (
+        " 按 task.writing_requirements 的正反例与段落规范检查语体。"
+        "结合上下文判断抽象名词、口语、句子嵌套、主体和承接，保留必要术语、证据细节与结论强度。"
+        "审查时在现有语言或论证检查内定位问题并给出等义修改建议。"
+    )
     prompt = instruction + '\n' + json.dumps(request, ensure_ascii=False)
     code = invoke(cli_executable(), folder, prompt, schema, timeout=1800, model='gpt-6.2-sol')
     if code != 0:
         raise RuntimeError(f'Codex {role} 退出码 {code}；保存原始日志')
     response = load(folder / 'response.json')
     return response, native_receipt(folder)
+
+
+def external_file_provider(role, request, folder):
+    """Pause with exact request.json and consume a verified external_agent provider receipt."""
+    folder = Path(folder)
+    if (folder / 'provider_receipt.json').is_file():
+        receipt = invocation_receipt(folder, role, request)
+        return load(folder / 'response.json'), receipt
+    folder.mkdir(parents=True, exist_ok=True)
+    req_path = folder / 'request.json'
+    if not req_path.is_file() or load(req_path) != request:
+        write(req_path, request)
+    raise RuntimeError(f'awaiting_external_agent:{role}:{folder}')
 
 
 def author_context(task):
@@ -299,7 +317,8 @@ def draft_chapters(provider, context, folder, used):
                 raise ValueError("Saved chapter request changed")
             draft, receipt = load(path / "response.json"), load(saved)
         else:
-            archive_incomplete(path)
+            if not (path / "provider_receipt.json").is_file():
+                archive_incomplete(path)
             draft, receipt = provider("draft", request, path)
         ident = receipt["invocation_id"]
         if (not ident or ident in used or verify_locks(receipt["files"])
@@ -371,7 +390,8 @@ def run_loop(task, work, provider=native_provider, context=None):
     work = Path(work)
     if work.exists():
         saved = load(work / "qualitative_gate.json")
-        if (saved["status"] != "blocked" or saved["history"] or load(work / "writing_task.json") != task
+        awaiting = str((saved.get("feedback") or {}).get("error", "")).startswith("awaiting_external_agent:")
+        if (saved["status"] != "blocked" or (saved["history"] and not awaiting) or load(work / "writing_task.json") != task
                 or task.get("reviewed_writing_plan", {}).get("plan_contract") != "progressive_v2"):
             raise ValueError("Only an interrupted initial chapter draft may resume in place")
     else:
@@ -393,7 +413,8 @@ def run_loop(task, work, provider=native_provider, context=None):
             if not previous and task.get("reviewed_writing_plan", {}).get("plan_contract") == "progressive_v2":
                 chapter_drafts = draft_chapters(provider, context, folder, used)
                 request.update(chapter_drafts=chapter_drafts, abstract_only=True)
-            archive_incomplete(folder / 'author')
+            if not (folder / 'author/provider_receipt.json').is_file():
+                archive_incomplete(folder / 'author')
             draft, author_receipt = provider('draft', request, folder / 'author')
             ident = author_receipt['invocation_id']
             if (not ident or ident in used or verify_locks(author_receipt['files'])

@@ -3,8 +3,10 @@
 import argparse
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "04_议题文献与现实/v012_第12版/tools"),
@@ -17,8 +19,9 @@ from native_library import registry
 from run_mode import research_run
 
 registry()
-from codex_literature import cli_executable, evidence, invoke, url_event
+from codex_literature import EXTERNAL_ENGINE, cli_executable, evidence, invoke, url_event, web_url
 from collect_common import digest, load, sha, write
+from provider_receipts import contained
 from abstract_acquisition import job_lock
 from framework import analysis_matrix, validate_framework, validate_theory_basis
 
@@ -49,12 +52,67 @@ def validate_conversion(packet):
         raise ValueError("State the method-specific qualitative question")
 
 
+def external_materials_batch(path, archive=None):
+    data = load(path)
+    if (not isinstance(data, dict)
+            or any(not isinstance(data.get(k), list) for k in ("materials", "search_notes", "gaps", "snapshots"))
+            or not data["snapshots"]
+            or not all(isinstance(row, dict) for k in ("materials", "snapshots") for row in data[k])
+            or not all(isinstance(note, str) for k in ("search_notes", "gaps") for note in data[k])):
+        raise ValueError("Invalid external qualitative materials batch shape")
+    trace = []
+    seen = set()
+    for item in data["snapshots"]:
+        url = item["url"]
+        parsed = urlsplit(url)
+        snapshot = contained(path.parent, item["file"])
+        if (parsed.scheme != "https" or parsed.username is not None or not web_url(url)
+                or web_url(url) in seen or sha(snapshot) != item["sha256"]):
+            raise ValueError("Invalid, duplicate or changed qualitative web snapshot")
+        seen.add(web_url(url))
+        snippet = snapshot.read_text(encoding="utf-8-sig")
+        if not snippet.strip():
+            raise ValueError("Empty qualitative web snapshot")
+        if archive is not None:
+            destination = archive / snapshot.relative_to(path.parent.resolve())
+            if destination.name in {"external_materials.json", "response.json", "material_receipt.json",
+                                    "conversion.json", "framework.json"}:
+                raise ValueError("Snapshot conflicts with qualitative receipt files")
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(snapshot, destination)
+        trace.append({"id": digest(item), "results": [{"url": url, "snippet": snippet}]})
+    return data, trace
+
+
+def source_receipt_files(folder, receipt):
+    folder = Path(folder)
+    if receipt.get("engine") == EXTERNAL_ENGINE:
+        manifest = contained(folder, "external_materials.json")
+        if sha(manifest) != receipt.get("events_sha256"):
+            raise ValueError("External qualitative materials manifest changed")
+        return [manifest, *(contained(folder, row["file"]) for row in load(manifest)["snapshots"])]
+    return [contained(folder, "events.jsonl")]
+
+
 def read_materials(folder, budget):
-    events = folder / "events.jsonl"
-    trace = evidence(events)
-    if not trace or len(trace) > budget:
-        raise ValueError("Missing native search receipts or event budget exceeded")
-    result = load(folder / "response.json")
+    external_manifest = folder / "external_materials.json"
+    if external_manifest.is_file():
+        data, trace = external_materials_batch(external_manifest)
+        if not trace or len(trace) > budget:
+            raise ValueError("Missing external snapshot receipts or event budget exceeded")
+        result = load(folder / "response.json")
+        expected = {k: data[k] for k in ("materials", "search_notes", "gaps")}
+        if result != expected:
+            raise ValueError("External qualitative response differs from archived manifest")
+        events_file = external_manifest
+        extra = {"engine": EXTERNAL_ENGINE}
+    else:
+        events_file = folder / "events.jsonl"
+        trace = evidence(events_file)
+        if not trace or len(trace) > budget:
+            raise ValueError("Missing native search receipts or event budget exceeded")
+        result = load(folder / "response.json")
+        extra = {}
     candidates, excluded = [], []
     for row in result["materials"]:
         event = url_event(row["url"], trace)
@@ -64,9 +122,10 @@ def read_materials(folder, budget):
             excluded.append({"url": row.get("url"), "reason": "receipt or context incomplete"})
             continue
         candidates.append(dict(row, event_id=event, material_id=digest(row)[:16]))
-    return {"status": "pending_independent_review", "events_sha256": sha(events),
+    return {"status": "pending_independent_review", "events_sha256": sha(events_file),
             "response_sha256": sha(folder / "response.json"), "tool_events": len(trace),
-            "materials": candidates, "excluded": excluded, "notes": result["search_notes"], "gaps": result["gaps"]}
+            "materials": candidates, "excluded": excluded, "notes": result["search_notes"], "gaps": result["gaps"],
+            **extra}
 
 
 def record_review(work, folder, report):
@@ -110,6 +169,8 @@ def main():
     operation.add_argument("--matrix", type=Path)
     parser.add_argument("--framework", type=Path)
     parser.add_argument("--theory-review", type=Path)
+    parser.add_argument("--external-materials", type=Path,
+                        help="Ingest verified external qualitative materials and archived webpage snapshots")
     parser.add_argument("--revises-attempt", help="Prior directed attempt superseded after new theory review")
     parser.add_argument("--event-focus", action="store_true")
     parser.add_argument("--preliminary-attempt", default="attempt_001")
@@ -117,6 +178,7 @@ def main():
                         help="Build a revised matrix from existing material; supply framework and reason")
     args = parser.parse_args()
     if ((args.framework and not args.conversion) or (args.framework_revision and not args.matrix)
+            or (args.external_materials and not args.conversion)
             or (args.revises_attempt and (not args.framework or not args.theory_review))):
         parser.error("Framework collection requires --conversion; revision requires --matrix")
     manifest = research_run(args.dev_run)
@@ -128,7 +190,8 @@ def main():
     if args.matrix:
         framework = load(folder / "framework.json")
         receipt = load(folder / "material_receipt.json")
-        if (sha(folder / "events.jsonl") != receipt["events_sha256"]
+        events_name = "external_materials.json" if receipt.get("engine") == EXTERNAL_ENGINE else "events.jsonl"
+        if (sha(folder / events_name) != receipt["events_sha256"]
                 or sha(folder / "response.json") != receipt["response_sha256"]):
             raise ValueError("Original collection receipts changed")
         suffix = ""
@@ -203,8 +266,9 @@ def main():
                 raise ValueError("Theory review must independently bind the framework and literature")
         first = args.dev_run / "qualitative" / args.preliminary_attempt
         initial = load(first / "material_receipt.json")
+        initial_events = "external_materials.json" if initial.get("engine") == EXTERNAL_ENGINE else "events.jsonl"
         if (initial.get("status") != "pending_independent_review"
-                or sha(first / "events.jsonl") != initial.get("events_sha256")
+                or sha(first / initial_events) != initial.get("events_sha256")
                 or sha(first / "response.json") != initial.get("response_sha256")
                 or not initial.get("tool_events") or not initial.get("materials")
                 or initial.get("run_id") != manifest["run_id"]
@@ -265,11 +329,18 @@ def main():
     if args.event_focus:
         prompt += "本轮集中追查亲历事件的互动、决策、理由与结果，缺失写明。"
     try:
-        code = invoke(cli_executable(), folder, prompt, folder / "response.schema.json",
-                      timeout=budget["timeout_seconds"])
-        if code:
-            raise RuntimeError(f"Codex CLI returned {code}")
-        result = read_materials(folder, budget["native_search_actions"])
+        if args.external_materials:
+            source = args.external_materials.resolve()
+            shutil.copyfile(source, folder / "external_materials.json")
+            data, _ = external_materials_batch(source, folder)
+            write(folder / "response.json", {k: data[k] for k in ("materials", "search_notes", "gaps")})
+            result = read_materials(folder, budget["native_search_actions"])
+        else:
+            code = invoke(cli_executable(), folder, prompt, folder / "response.schema.json",
+                          timeout=budget["timeout_seconds"])
+            if code:
+                raise RuntimeError(f"Codex CLI returned {code}")
+            result = read_materials(folder, budget["native_search_actions"])
     except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
         write(folder / "material_receipt.json", {"status": "search_incomplete", "reason": str(exc)})
         raise

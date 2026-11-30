@@ -39,6 +39,7 @@ def artifact_lineage(work, directory):
         framework = directory / "framework.json"
         receipt_path = directory / "material_receipt.json"
         receipt = load(receipt_path)
+        events_name = "external_materials.json" if receipt.get("engine") == "external_snapshot_v1" else "events.jsonl"
         history.append({
             "framework_path": framework.relative_to(work).as_posix(),
             "framework_file_sha256": file_hash(framework),
@@ -46,7 +47,7 @@ def artifact_lineage(work, directory):
             "receipt_path": receipt_path.relative_to(work).as_posix(),
             "receipt_file_sha256": file_hash(receipt_path),
             "matrix_collection_sha256_equals_receipt_canonical_json_sha256": evidence_digest(receipt),
-            "acquisition_events_sha256": file_hash(directory / "events.jsonl"),
+            "acquisition_events_sha256": file_hash(directory / events_name),
             "acquisition_response_sha256": file_hash(directory / "response.json"),
             "parent_receipt_sha256": receipt.get("parent_receipt_sha256"),
             "revises_attempt": receipt.get("revises_attempt"),
@@ -138,7 +139,8 @@ def binding(work, directory):
             or receipt["run_id"] != work.name or receipt["phase"] != "framework_collection"
             or receipt["conversion_sha256"] != evidence_digest(conversion)
             or receipt["framework_sha256"] != evidence_digest(framework)
-            or receipt["events_sha256"] != file_hash(directory / "events.jsonl")
+            or receipt["events_sha256"] != file_hash(directory / (
+                "external_materials.json" if receipt.get("engine") == "external_snapshot_v1" else "events.jsonl"))
             or receipt["response_sha256"] != file_hash(directory / "response.json")):
         raise ValueError("Question, reviewed freeze or qualitative evidence changed")
     return {
