@@ -1,9 +1,12 @@
 from pathlib import Path
 import sys
+import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from qual_materials import digest
+import qual_materials
+from qual_materials import digest, load, sha, write
 from framework import FRAMEWORK_CONTEXT, analysis_matrix, validate_framework
 
 
@@ -29,3 +32,60 @@ class FrameworkTest(unittest.TestCase):
         self.assertEqual(matrix["theoretical_increment_status"], "proposed")
         with self.assertRaisesRegex(ValueError, "unresolved"):
             analysis_matrix(framework, receipt, [dict(finding, evidence=[])])
+
+
+    def test_preliminary_and_directed_collection_use_everyday_accounts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run = Path(tmp)
+            conversion = run / "conversion.json"
+            framework_path = run / "framework.json"
+            question = "How did the relationship change?"
+            packet = dict(core_question=question, prior_question="Earlier question",
+                          new_question="Qualitative question", theoretical_concern="Concern",
+                          reason_for_conversion="Reason", framework="Approach", literature="Literature",
+                          context="Setting")
+            write(conversion, packet)
+            framework = dict.fromkeys(FRAMEWORK_CONTEXT, "fixture")
+            framework["core_question"] = question
+            framework["dimensions"] = [
+                dict(id="proof", name="Proof", deduction="Theory", proposition="Prediction",
+                     needed_material="Action and exception", relationship="Conditions")
+            ]
+            write(framework_path, framework)
+            manifest = {"run_id": run.name, "firsthand_observation": True,
+                        "workload": {"11": {"native_search_actions": 5, "max_batches": 1,
+                                            "timeout_seconds": 10}}}
+
+            def invoke(executable, folder, prompt, schema, *, timeout):
+                self.assertIn("豆瓣、微博、知乎、贴吧、小黑盒", prompt)
+                self.assertIn("切换其他平台", prompt)
+                self.assertIn("互动", prompt)
+                self.assertIn("result", load(schema)["properties"]["materials"]["items"]["required"])
+                if folder.parent.name == "qualitative_framework":
+                    self.assertIn("Action and exception", prompt)
+                for name in ("events.jsonl", "response.json"):
+                    (folder / name).write_text("fixture", encoding="utf-8")
+                return 0
+
+            def replay(folder, budget):
+                return {"status": "pending_independent_review", "tool_events": 1,
+                        "events_sha256": sha(folder / "events.jsonl"),
+                        "response_sha256": sha(folder / "response.json"),
+                        "notes": ["Platform opened"], "gaps": [],
+                        "materials": [dict(material_id="M", path="online_qualitative",
+                                           kind="actor_statement", action="Action", result="Result")]}
+
+            args = ["qual", "--dev-run", str(run), "--attempt", "attempt_001",
+                    "--conversion", str(conversion)]
+            with patch.object(qual_materials, "verified_run", return_value=manifest), \
+                 patch.object(qual_materials, "cli_executable", return_value="unused"), \
+                 patch.object(qual_materials, "invoke", side_effect=invoke) as calls, \
+                 patch.object(qual_materials, "read_materials", side_effect=replay):
+                for area, phase, options in (
+                        ("qualitative", "preliminary", []),
+                        ("qualitative_framework", "framework_collection", ["--framework", str(framework_path)])):
+                    with patch.object(sys, "argv", args + options):
+                        qual_materials.main()
+                    receipt = load(run / area / "attempt_001/material_receipt.json")
+                    self.assertEqual(receipt["firsthand_search"], {"material_ids": ["M"], "phase": phase})
+                self.assertEqual(calls.call_count, 2)

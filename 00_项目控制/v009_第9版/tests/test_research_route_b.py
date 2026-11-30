@@ -600,11 +600,23 @@ class LightReviewTest(unittest.TestCase):
 
     def ready_for_review(self, *, external=False):
         self.cli("init", "--theme", "Commute", "--research-route", "B", "--review-policy", "light")
-        self.assertEqual(self.cli("prepare")["review_policy"], "light")
+        task = self.cli("prepare")
+        self.assertEqual(task["review_policy"], "light")
+        self.assertNotIn("theme", task)
+        self.assertIn("豆瓣、微博、知乎、贴吧、小黑盒", task["source_instruction"])
         packet = _sample_research_packet(self.work)
         for key in ("critical_actor", "critical_receipt"):
             packet["exchange"].pop(key)
         packet.pop("topic_reasoning")
+        with self.assertRaisesRegex(ValueError, "distinct public firsthand accounts"):
+            self.submit("research", packet)
+        packet["reality"]["sources"] = [
+            {"url": url, "kind": "firsthand_account", "locator": "original post",
+             "supports": "action sequence", "limits": "self-report",
+             "context": "shorter commute", "action": "changed work schedule", "result": "shifted boundaries"}
+            for url in packet["event_packet"]["sources"].values()
+        ]
+        packet["exchange"]["empirical_comparison"] = "Different uses of time despite shorter commutes"
         self.assertEqual(self.submit("research", packet)["status"], "initial")
         literature = self.external_literature if external else self.literature
         self.assertEqual(literature("initial", 0)["status"], "supplemental")
@@ -612,9 +624,14 @@ class LightReviewTest(unittest.TestCase):
                          digest(load(self.work / "initial/literature_matrix.json")))
         self.assertEqual(literature("supplemental", 5)["status"], "final_review")
         task = self.cli("prepare")
-        self.assertEqual(task["light_review_questions"], list(staged_topic.LIGHT_QUESTIONS))
+        self.assertEqual(task["light_review_questions"], [*staged_topic.LIGHT_QUESTIONS, "question_origin"])
         self.assertNotIn("topic_reasoning_instruction", task)
-        return _material_report(self.work, task)
+        report = _material_report(self.work, task)
+        report["light_review"]["question_origin"] = {
+            "verdict": "action_derived", "conclusion": "Observed divergent uses of saved time",
+            "event_ids": ["E1", "E2"],
+        }
+        return report
 
     def test_external_tracks_preserve_language_deficits_and_cross_phase_dedup(self):
         self.cli("init", "--theme", "Commute", "--research-route", "B", "--review-policy", "light")
@@ -645,6 +662,11 @@ class LightReviewTest(unittest.TestCase):
 
     def test_light_end_to_end_and_question_binding(self):
         report = self.ready_for_review()
+        origin = report["light_review"]["question_origin"]
+        origin["verdict"] = "news_framed"
+        with self.assertRaisesRegex(ValueError, "Revise the question"):
+            self.submit("review", report)
+        origin["verdict"] = "action_derived"
         self.assertEqual(self.submit("review", report)["status"], "s08_ready")
         self.assertEqual(self.cli("s08")["status"], "frozen")
         frozen = load(self.work / "s08_topic.json")
