@@ -608,7 +608,9 @@ class LightReviewTest(unittest.TestCase):
         for key in ("critical_actor", "critical_receipt"):
             packet["exchange"].pop(key)
         packet.pop("topic_reasoning")
-        with self.assertRaisesRegex(ValueError, "distinct public firsthand accounts"):
+        packet["exchange"]["candidate_screening"] = dict(
+            candidates=[{}], selected_question=None, comparison_reason="Fixture")
+        with self.assertRaisesRegex(ValueError, "traceable public firsthand observation"):
             self.submit("research", packet)
         packet["reality"]["sources"] = [
             {"url": url, "kind": "firsthand_account", "locator": "original post",
@@ -617,6 +619,30 @@ class LightReviewTest(unittest.TestCase):
             for url in packet["event_packet"]["sources"].values()
         ]
         packet["exchange"]["empirical_comparison"] = "Different uses of time despite shorter commutes"
+        exchange = packet["exchange"]
+        question = exchange["candidate_question"]
+        shared = {"common_basis": "Shorter commute and changed use of time",
+                  "event_ids": ["E1"]}
+        first = dict(shared, question=question, mechanism="Employers can reclaim evening time",
+                     explanatory_value="Explains divergence in evening boundaries",
+                     decision_reason="More directly distinguishes the two cases")
+        second = dict(shared, question="When does shorter commuting make midday return possible?",
+                      mechanism="Reduced travel makes midday return credible",
+                      explanatory_value="Explains one type of schedule change",
+                      decision_reason="Explains only one of the observed outcomes")
+        exchange["candidate_screening"] = dict(candidates=[first], selected_question=question,
+                                               comparison_reason="Compare coverage of observed outcomes")
+        with self.assertRaisesRegex(ValueError, "at least two distinct"):
+            self.submit("research", packet)
+        exchange["candidate_screening"]["candidates"].append(second)
+        with self.assertRaisesRegex(ValueError, "common basis"):
+            first["common_basis"] = ""
+            self.submit("research", packet)
+        first["common_basis"] = shared["common_basis"]
+        first["mechanism"] = ""
+        with self.assertRaisesRegex(ValueError, "mechanism"):
+            self.submit("research", packet)
+        first["mechanism"] = "Employers can reclaim evening time"
         self.assertEqual(self.submit("research", packet)["status"], "initial")
         literature = self.external_literature if external else self.literature
         self.assertEqual(literature("initial", 0)["status"], "supplemental")
@@ -636,6 +662,11 @@ class LightReviewTest(unittest.TestCase):
     def test_external_tracks_preserve_language_deficits_and_cross_phase_dedup(self):
         self.cli("init", "--theme", "Commute", "--research-route", "B", "--review-policy", "light")
         state = load(self.state)
+        manifest = load(self.work / "run_manifest.json")
+        for key in ("firsthand_observation", "candidate_screening"):
+            state.pop(key)
+            manifest.pop(key)
+        write(self.work / "run_manifest.json", manifest)
         state["literature_tracks"] = True
         write(self.state, state)
         packet = _sample_research_packet(self.work)
@@ -659,6 +690,17 @@ class LightReviewTest(unittest.TestCase):
         self.assertEqual(self.cli("prepare")["next_track"], "zh")
         self.assertEqual(self.external_literature("supplemental", 7, count=2, resume=True)["status"],
                          "final_review")
+    def test_incomparable_observations_close_before_literature(self):
+        self.cli("init", "--theme", "Exploration", "--research-route", "B", "--review-policy", "light")
+        packet = _sample_research_packet(self.work)
+        screening = dict(candidates=[], selected_question=None,
+                         comparison_reason="The cases have no comparable action or outcome")
+        packet["exchange"]["candidate_screening"] = screening
+        self.assertEqual(self.submit("research", packet)["status"], "exploration_closed")
+        self.assertEqual(self.cli("prepare")["candidate_screening"], screening)
+        with self.assertRaises(ValueError):
+            self.cli("initial")
+        self.assertFalse((self.work / "initial").exists())
 
     def test_light_end_to_end_and_question_binding(self):
         report = self.ready_for_review()

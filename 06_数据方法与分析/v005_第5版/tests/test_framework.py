@@ -37,6 +37,7 @@ class FrameworkTest(unittest.TestCase):
     def test_preliminary_and_directed_collection_use_everyday_accounts(self):
         with tempfile.TemporaryDirectory() as tmp:
             run = Path(tmp)
+            write(run / "staged_topic.json", {})
             conversion = run / "conversion.json"
             framework_path = run / "framework.json"
             question = "How did the relationship change?"
@@ -77,7 +78,7 @@ class FrameworkTest(unittest.TestCase):
 
             args = ["qual", "--dev-run", str(run), "--attempt", "attempt_001",
                     "--conversion", str(conversion)]
-            with patch.object(qual_materials, "verified_run", return_value=manifest), \
+            with patch.object(qual_materials, "research_run", return_value=manifest), \
                  patch.object(qual_materials, "cli_executable", return_value="unused"), \
                  patch.object(qual_materials, "invoke", side_effect=invoke) as calls, \
                  patch.object(qual_materials, "read_materials", side_effect=replay):
