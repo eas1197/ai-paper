@@ -552,9 +552,11 @@ def verify_light_material(work, path, decision):
     folder = work.resolve() / "qualitative" / decision["search_attempt"]
     if folder.resolve() != folder:
         raise ValueError(f"{path}: search attempt must belong to this run")
-    for name in ("material_receipt.json", "conversion.json", "events.jsonl", "response.json"):
-        contained(folder, name)
+    contained(folder, "material_receipt.json")
     receipt = load(folder / "material_receipt.json")
+    events_name = "external_materials.json" if receipt.get("engine") == EXTERNAL_ENGINE else "events.jsonl"
+    for name in ("conversion.json", events_name, "response.json"):
+        contained(folder, name)
     budget = run_mode.research_run(work)["workload"]["11"]["native_search_actions"]
     replay = read_materials(folder, budget)
     if (receipt.get("formal_eligible") is not False
@@ -605,11 +607,13 @@ def review(work, state, report):
         if state["mode"] == "formal" and state["status"] == "preliminary_review" and report.get("outcome") == "pass":
             raise ValueError("Formal initial review must precede the design review")
     strict = not light or state["mode"] == "formal"
-    if light and state["mode"] == "formal":
+    external_topic_review = light and state["mode"] == "formal"
+    if external_topic_review:
         verified_topic_review_files(work, report, prepare(work, state))
     source = work / ("merged_literature.json" if final else "initial/literature_matrix.json")
     theory = work / "initial/theories.json"
-    if ((strict and (report.get("model") != "gpt-6.2-sol" or not report.get("reason")))
+    if ((strict and ((not external_topic_review and report.get("model") != "gpt-6.2-sol")
+                     or not nonempty_text(report.get("model")) or not nonempty_text(report.get("reason"))))
             or not report.get("invocation_id")
             or report["evidence_sha256"] != evidence_hash(work, state, source, theory)
             or not report.get("question")):

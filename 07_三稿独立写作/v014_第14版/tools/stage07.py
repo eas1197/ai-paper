@@ -202,7 +202,7 @@ def output_draft(draft, work, source_dir, label, pack, pack_id, pack_digest, bun
     write(output / "quality_review_request.json", {
         "content_sha256": digest, "decision": "pending", "reviewer": None, "reviewed_at": None,
         "assessment": None, "technical_errors": [e for e in errors if not e.startswith("需要研究复核")],
-        "instruction": "逐段核对论证推进、句式和措辞是否完成计划，再核实事实、数字、样本、引用和因果措辞。给出实质评语。逐项核实读者能找到问题、意义、证据、答案及来源，对照引言、摘要与讨论的对象、比较和结论强度，并核实综述逐路径的判断。"
+        "instruction": "逐段核对论证推进、句式和措辞是否完成计划，再核实事实、数字、样本、引用和因果措辞。结合学术表达正反例判断术语、主体、句子层次和承接。定位原句，解释阅读障碍，保持证据与判断的对应。给出实质评语。逐项核实读者能找到问题、意义、证据、答案及来源，对照引言、摘要与讨论的对象、比较和结论强度，并核实综述逐路径的判断。"
     })
     if signoff:
         write(output / "quality_review.json", signoff)
@@ -271,7 +271,8 @@ def execute(planned, context=None):
                 gate = latest / "qualitative_gate.json"
                 if gate.is_file():
                     prior = load(gate)
-                    if prior["status"] == "blocked" and not prior["history"] and load(latest / "writing_task.json") == task:
+                    awaiting = str((prior.get("feedback") or {}).get("error", "")).startswith("awaiting_external_agent:")
+                    if prior["status"] == "blocked" and (not prior["history"] or awaiting) and load(latest / "writing_task.json") == task:
                         work = latest
             result = run_loop(task, work, provider=provider) if provider else run_loop(task, work)
             publish_current(work)
@@ -342,7 +343,7 @@ def execute_locked(planned, run):
         if changed:
             report["errors"].append(f"运行时输入变动: {changed}")
         report["status"] = "stale" if changed else "needs_review" if report["errors"] else "passed"
-    except (OSError, ValueError, TypeError, KeyError) as exc:
+    except (OSError, ValueError, TypeError, KeyError, ImportError) as exc:
         report.update(status="failed", errors=[f"{type(exc).__name__}: {exc}"])
     finally:
         if report["status"] == "running":
@@ -371,12 +372,30 @@ def validate(artifacts, evidence=None):
 def export(artifacts, target_profile=None):
     if (inside(ROOT, artifacts) / "qualitative_gate.json").is_file():
         from qualitative07 import export_delivery
-        return export_delivery(inside(ROOT, artifacts))
+        result = export_delivery(inside(ROOT, artifacts))
+        if target_profile:
+            from word07 import export_word
+
+            manuscript = Path(result["files"]["manuscript.md"])
+            draft = load(manuscript.parent / "intake.json")["subject"]["draft"]
+            destination = manuscript.with_name(f"manuscript-{target_profile}.docx")
+            result["files"]["manuscript.docx"] = str(export_word(
+                manuscript, destination, target_profile, draft["references"]))
+        return result
     report = validate(artifacts)
     work = inside(ROOT, artifacts)
     mode = report["writing_mode"]
     manifest = load(work / "stage_manifest.json")
     outputs = manifest["output_files"]
+    if target_profile:
+        from word07 import export_word
+
+        outputs = list(outputs)
+        for manuscript in sorted((work / "drafts").glob("*/manuscript.md")):
+            draft = load(manuscript.with_name("draft_input.json"))
+            destination = work.parent / f"{work.name}-{manuscript.parent.name}-{target_profile}.docx"
+            outputs.append(file_lock(export_word(
+                manuscript, destination, target_profile, draft["references"])))
     run = run_directory(manifest["run_id"])
     frozen = run / "frozen" / manifest["pack_id"] / "frozen_manifest.json"
     return {"status": "passed", "destination": "single_delivery" if mode == "single" else "stage_08_review",
@@ -394,14 +413,20 @@ def main(argv=None):
         sub.add_argument("--analysis-attempt", default="attempt_001")
         if command == "run":
             sub.add_argument("--input")
+            sub.add_argument("--external-agent", action="store_true")
         elif command == "prepare":
             sub.add_argument("--paragraph-plan")
-    for command in ("validate", "export"):
-        commands.add_parser(command).add_argument("--attempt", required=True)
+    commands.add_parser("validate").add_argument("--attempt", required=True)
+    delivery = commands.add_parser("export")
+    delivery.add_argument("--attempt", required=True)
+    delivery.add_argument("--word", nargs="?", const="china_social_sciences",
+                          choices=("china_social_sciences", "author_date"))
     args = cli.parse_args(argv)
     try:
-        if args.command in ("validate", "export"):
-            result = (validate if args.command == "validate" else export)(args.attempt)
+        if args.command == "validate":
+            result = validate(args.attempt)
+        elif args.command == "export":
+            result = export(args.attempt, args.word)
         else:
             if args.run_id is None and args.s08_run is None:
                 raise ValueError("指定 --run-id 或 --s08-run")
@@ -416,10 +441,14 @@ def main(argv=None):
                 elif args.command == "run":
                     if planned.get("method") not in {"secondary_interviews", "online_qualitative"} and not args.input:
                         raise ValueError("定量写作须指定 --input")
-                    result = execute(planned)
+                    if getattr(args, "external_agent", False):
+                        from qualitative07 import external_file_provider
+                        result = execute(planned, context={"provider": external_file_provider})
+                    else:
+                        result = execute(planned)
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0 if result["status"] in ("passed", "ready") else 3
-    except (OSError, ValueError, TypeError, KeyError) as exc:
+    except (OSError, ValueError, TypeError, KeyError, ImportError) as exc:
         print(json.dumps({"status": "failed", "error": str(exc)}, ensure_ascii=False))
         return 2
 

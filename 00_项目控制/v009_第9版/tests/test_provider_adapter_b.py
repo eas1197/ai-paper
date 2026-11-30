@@ -261,3 +261,28 @@ class ProviderAdapterPlanBTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class ExternalWritingDispatchTest(unittest.TestCase):
+    def test_accepts_external_plan_review_and_rejects_bad_receipt(self):
+        from resume_writing import dispatch, ExternalStepPending
+
+        with tempfile.TemporaryDirectory() as directory:
+            area = Path(directory)
+            kwargs = {"reviewer": True, "external_model": "fixture-model"}
+            with self.assertRaises(ExternalStepPending) as pending:
+                dispatch(area, "plan_review_0", "Review fixture", {}, **kwargs)
+            folder = pending.exception.attempt
+            request = load(folder / "request.json")
+            answer = {"decision": "revise", "reason": "Synthetic review"}
+            receipt = _write_external_receipt(
+                folder, role="writing_plan_review", invocation_id="fixture-review",
+                request_obj=request, response_obj=answer, model="fixture-model")
+            self.assertEqual(dispatch(area, "plan_review_0", "Review fixture", {}, **kwargs)["answer"], answer)
+
+            write(folder / "response.json", {"decision": "pass", "reason": "Changed response"})
+            with self.assertRaisesRegex(ValueError, "artifacts changed"):
+                dispatch(area, "plan_review_0", "Review fixture", {}, **kwargs)
+            del receipt["model"]
+            write(folder / "provider_receipt.json", receipt)
+            with self.assertRaisesRegex(KeyError, "model"):
+                dispatch(area, "plan_review_0", "Review fixture", {}, **kwargs)

@@ -25,11 +25,15 @@ def frozen_source(directory):
     final = state["history"][-1]
     method = select_method(final["method_assessment"], final["outcome"])
     evidence_hash = staged_topic.evidence_hash(run, state, inside(run, names[2]), inside(run, names[3]))
+    external_topic_review = (freeze["mode"] == "formal" and bool(state.get("literature_tracks"))
+                             and state.get("review_policy") == "light")
     if (state["run_id"] != run.name or state["status"] != "frozen" or freeze.get("stage") != "S08"
             or freeze["mode"] != state["mode"] or freeze.get("formal_eligible") is not False
             or freeze.get("scope") != {"dev": "experimental", "formal": "formal_candidate"}[state["mode"]]
             or final["outcome"] != "pass" or final["academic_value"] != "pass"
-            or final["data_feasibility"] != "pass" or final["model"] != "gpt-6.2-sol"
+            or final["data_feasibility"] != "pass"
+            or (not external_topic_review and final["model"] != "gpt-6.2-sol")
+            or not isinstance(final.get("model"), str) or not final["model"].strip()
             or not final["invocation_id"] or final["invocation_id"] in
             {review["invocation_id"] for review in state["history"][:-1]}
             or freeze["evidence_sha256"] != final["evidence_sha256"] or evidence_hash != freeze["evidence_sha256"]
@@ -50,11 +54,12 @@ def frozen_source(directory):
         decision = final["method_assessment"]["paths"][method["path"]]
         verify_material_review(run, method["path"], decision, freeze["question"])
         preliminary = inside(run, Path("qualitative") / decision["search_attempt"])
+        receipt = load(inside(preliminary, "material_receipt.json"))
         locks.extend(file_lock(inside(preliminary, name)) for name in
-                     ("conversion.json", "material_receipt.json", "events.jsonl", "response.json"))
+                     ("conversion.json", "material_receipt.json", "response.json"))
+        locks.extend(file_lock(path) for path in qual_materials.source_receipt_files(preliminary, receipt))
         budget_file = inside(run, "run_manifest.json")
         budget = load(inside(run, "run_manifest.json"))["workload"]["11"]["native_search_actions"]
-        receipt = load(inside(preliminary, "material_receipt.json"))
         replay = qual_materials.read_materials(preliminary, budget)
         if any(receipt[key] != value for key, value in replay.items()):
             raise ValueError("原 06 初步材料与原生检索记录不一致")
@@ -150,8 +155,10 @@ def reviewed_plan(run, status_file, locks):
         paths.extend([events_file, login])
     for entry in artifact_lineage(run, matrix.parent):
         folder = inside(run, entry["receipt_path"]).parent
+        entry_receipt = load(folder / "material_receipt.json")
         paths.extend(folder / name for name in ("framework.json", "material_receipt.json",
-                                                "conversion.json", "events.jsonl", "response.json"))
+                                                "conversion.json", "response.json"))
+        paths.extend(qual_materials.source_receipt_files(folder, entry_receipt))
     if packet.get("plan_contract") == "progressive_v2":
         framework = load(matrix.parent / "framework.json")
         if (request["inputs"].get("framework") != framework
@@ -185,14 +192,17 @@ def qualitative(source, attempt):
     preliminary = load(inside(run, f"qualitative/{decision['search_attempt']}/material_receipt.json"))
     conversion = load(inside(run, f"qualitative/{decision['search_attempt']}/conversion.json"))
     folder = inside(run, f"qualitative_framework/{attempt}")
-    required = ("framework.json", "conversion.json", "material_receipt.json", "events.jsonl",
-                "response.json", "analysis_matrix.json", "matrix_review.json")
     status_file = inside(run, "autonomous_writing_status.json")
     plan_required = load(run / "staged_topic.json").get("topic_reasoning_required")
     plan = None
     if status_file.is_file() and load(status_file)["status"] == "reviewed_plan":
         matrix_file, plan, plan_review, spent = reviewed_plan(run, status_file, locks)
         folder = matrix_file.parent
+    receipt_hint = load(folder / "material_receipt.json") if (folder / "material_receipt.json").is_file() else {}
+    events_name = "external_materials.json" if receipt_hint.get("engine") == "external_snapshot_v1" else "events.jsonl"
+    required = ("framework.json", "conversion.json", "material_receipt.json", events_name,
+                "response.json", "analysis_matrix.json", "matrix_review.json")
+    if plan is not None:
         required = required[:-2]
     files = {name: inside(folder, name) for name in required}
     missing = [name for name, path in files.items() if not path.is_file()]
