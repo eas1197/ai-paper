@@ -311,6 +311,11 @@ def produce(work, packet, manifest, *, output=None):
         "topic_sha256": hashlib.sha256(frozen_path.read_bytes()).hexdigest() if frozen_path.is_file() else None,
         "analysis_matrix_sha256": hashlib.sha256(matrix_path.read_bytes()).hexdigest() if matrix_path else None,
         "review_criteria": REVIEW_CRITERIA,
+        "delivery_expectations": {
+            "word_template": "china_social_sciences",
+            "front_matter": "准备中英文题名、300字以内的摘要和各3—5个关键词。保留已核实的事实与限定。",
+            "citations": "正文保留可追溯的引证标记，来源著录及页码按已核实信息登记，由V14程序渲染页下注。",
+        },
         "substantive_review_questions": SUBSTANTIVE_REVIEW_QUESTIONS,
         "review_status": "pending",
         "question_binding": question_binding,

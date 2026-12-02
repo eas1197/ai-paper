@@ -369,7 +369,7 @@ def validate(artifacts, evidence=None):
     return load(locked_output(work, mf, "gate_report.json"))
 
 
-def export(artifacts, target_profile=None):
+def export(artifacts, target_profile="china_social_sciences"):
     if (inside(ROOT, artifacts) / "qualitative_gate.json").is_file():
         from qualitative07 import export_delivery
         result = export_delivery(inside(ROOT, artifacts))
@@ -420,7 +420,7 @@ def main(argv=None):
     delivery = commands.add_parser("export")
     delivery.add_argument("--attempt", required=True)
     delivery.add_argument("--word", nargs="?", const="china_social_sciences",
-                          choices=("china_social_sciences", "author_date"))
+                          choices=("china_social_sciences", "author_date"), default="china_social_sciences")
     args = cli.parse_args(argv)
     try:
         if args.command == "validate":

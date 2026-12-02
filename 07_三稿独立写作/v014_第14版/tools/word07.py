@@ -12,6 +12,38 @@ CITATION = re.compile(r"[（(]([^（）()]+)[）)]([。；，、！？.!?]?)")
 NUMERALS = "一二三四五六七八九十"
 
 
+def reference_text(row, repeated):
+    """Render known note shapes while retaining the reviewed bibliographic information."""
+    entry = row["entry"].strip()
+    if repeated and row.get("repeat_entry"):
+        return row["repeat_entry"].strip()
+    chinese_article = re.fullmatch(
+        r"([^，]+)，(\d{4})[a-z]?，(《[^》]+》)，(《[^》]+》)(第\d+期)(.*)", entry)
+    if chinese_article:
+        author, year, title, journal, issue, locator = chinese_article.groups()
+        return f"{author}：{title}，{journal}{year}年{issue}{locator}"
+    legacy_english = re.fullmatch(
+        r'(.+?)\. (\d{4})\. "([^"]+)" (.+?) (\d+)\((\d+)\):\s*([0-9–—-]+)\.?', entry)
+    if legacy_english:
+        author, year, title, journal, volume, issue, pages = legacy_english.groups()
+        title = title.rstrip(".")
+        if repeated:
+            return f'{author}, “{title},” pp.{pages}.'
+        return f'{author}, “{title},” *{journal}*, vol. {volume}, no. {issue} ({year}), pp.{pages}.'
+    book = re.fullmatch(
+        r"([^：《]+：《[^》]+》)，[^：，]+：[^，]+，\s*\d{4}\s*年(?:版)?，(第[^。]+页)[。.]?", entry)
+    if book and repeated:
+        return f"{book[1]}，{book[2]}。"
+    english_article = re.fullmatch(
+        r'([^“]+)(“[^”]+”)\s*,?\s*([^,*]+),\s*((?:vol\.|no\.).*?)(,\s*pp?\..+)?', entry)
+    if english_article:
+        author, title, journal, issue, pages = english_article.groups()
+        if repeated and pages:
+            return f"{author.rstrip()} {title}{pages}"
+        return f"{author.rstrip()} {title} *{journal.strip()}*, {issue}{pages or ''}"
+    return entry
+
+
 def export_word(markdown, destination, profile=DEFAULT_PROFILE, references=()):
     """Use the source's exact references. Unresolved citations stop footnote export."""
     from docx import Document
@@ -41,12 +73,23 @@ def export_word(markdown, destination, profile=DEFAULT_PROFILE, references=()):
     grid = sec._sectPr.find(qn("w:docGrid"))
     grid.set(qn("w:type"), "linesAndChars" if layout["footnotes"] else "default")
     grid.set(qn("w:linePitch"), str(layout["line"] * 20))
+    if layout["footnotes"]:
+        grid.set(qn("w:charSpace"), "0")
     for name, size in (("Normal", layout["size"]), ("Title", 18), ("Heading 1", 14),
                        ("Heading 2", 12), ("Heading 3", 12), ("Caption", 10.5)):
         style = doc.styles[name]
         style.font.name, style.font.size = "Times New Roman", Pt(size)
         style.font.color.rgb = RGBColor(0, 0, 0)
-        style.element.get_or_add_rPr().rFonts.set(qn("w:eastAsia"), "宋体")
+        fonts = style.element.get_or_add_rPr().rFonts
+        for attribute in ("asciiTheme", "hAnsiTheme", "eastAsiaTheme", "cstheme"):
+            fonts.attrib.pop(qn(f"w:{attribute}"), None)
+        fonts.set(qn("w:eastAsia"), "黑体" if layout["footnotes"] and name in
+                  {"Title", "Heading 1", "Heading 2", "Heading 3"} else "宋体")
+        style.font.bold = name == "Title" or name.startswith("Heading")
+        style.font.italic = False
+        if name == "Title" and layout["footnotes"]:
+            for border in style.element.xpath("./w:pPr/w:pBdr"):
+                border.getparent().remove(border)
         fmt = style.paragraph_format
         fmt.line_spacing = Pt(layout["line"])
         fmt.space_before = fmt.space_after = Pt(0)
@@ -54,19 +97,26 @@ def export_word(markdown, destination, profile=DEFAULT_PROFILE, references=()):
         fmt.widow_control = True
     footer = sec.footer.paragraphs[0]
     footer.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    xml(footer._p, "fldSimple", instr="PAGE")
+    footer.paragraph_format.line_spacing = Pt(12)
+    field = xml(footer._p, "fldSimple", instr="PAGE")
+    xml(xml(field, "r"), "t").text = "1"
 
     notes = None
-    entries = {row["marker"].strip(" （）()"): row["entry"] for row in references}
+    entries = {row["marker"].strip(" （）()"): row for row in references}
+    seen = set()
     if layout["footnotes"]:
         settings = doc.settings.element
         fpr = settings.find(qn("w:footnotePr"))
         if fpr is None:
-            fpr = xml(settings, "footnotePr")
-        fpr.insert(0, OxmlElement("w:numFmt"))
-        fpr[0].set(qn("w:val"), "decimalEnclosedCircle")
-        fpr.insert(1, OxmlElement("w:numRestart"))
-        fpr[1].set(qn("w:val"), "eachPage")
+            fpr = OxmlElement("w:footnotePr")
+            settings.insert_element_before(fpr, "w:endnotePr", "w:compat", "w:docVars", "w:rsids")
+        section_fpr = OxmlElement("w:footnotePr")
+        sec._sectPr.insert_element_before(section_fpr, "w:endnotePr", "w:type", "w:pgSz")
+        for parent in (fpr, section_fpr):
+            xml(parent, "numFmt", val="decimalEnclosedCircle")
+            xml(parent, "numRestart", val="eachPage")
+        for ident in (-1, 0):
+            xml(fpr, "footnote", id=ident)
         notes = parse_xml("<w:footnotes " + nsdecls("w") + "/>")
         part = XmlPart(PackURI("/word/footnotes.xml"),
                        "application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml",
@@ -84,10 +134,12 @@ def export_word(markdown, destination, profile=DEFAULT_PROFILE, references=()):
         xml(anchor._r, "footnoteReference", id=ident)
         p = xml(xml(notes, "footnote", id=ident), "p")
         xml(xml(p, "pPr"), "snapToGrid", val=0)
-        for text in (None, " " + "；".join(entries[k].rstrip("。") for k in keys) + "。"):
+        def footnote_run(text=None, italic=False):
             r = xml(p, "r")
             pr = xml(r, "rPr")
             xml(pr, "rFonts", eastAsia="仿宋", ascii="Times New Roman", hAnsi="Times New Roman")
+            if italic:
+                xml(pr, "i")
             xml(pr, "sz", val=21)
             if text is None:
                 xml(pr, "vertAlign", val="superscript")
@@ -97,23 +149,42 @@ def export_word(markdown, destination, profile=DEFAULT_PROFILE, references=()):
                 t.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
                 t.text = text
 
+        footnote_run()
+        footnote_run(" ")
+        for index, key in enumerate(keys):
+            if index:
+                footnote_run("；")
+            row = entries[key]
+            entry = reference_text(row, key in seen)
+            seen.add(key)
+            if index < len(keys) - 1:
+                entry = entry.rstrip("。.")
+            elif not entry.endswith(("。", ".", "！", "？")):
+                entry += "。" if re.search(r"[\u3400-\u9fff]", entry) else "."
+            for number, chunk in enumerate(re.split(r"(?<!\*)\*([^*]+)\*(?!\*)", entry)):
+                if chunk:
+                    footnote_run(chunk, italic=bool(number % 2))
+
+    def add_inline(paragraph, text):
+        for index, fragment in enumerate(re.split(r"\*\*(.*?)\*\*", text)):
+            if fragment:
+                paragraph.add_run(fragment).bold = bool(index % 2)
+
     def add_text(paragraph, text, citing=True):
         cursor = 0
         if notes is not None and citing:
             for match in CITATION.finditer(text):
                 groups = [item.strip() for item in re.split(r"[；;]", match[1])]
                 if all(key in entries for key in groups):
-                    paragraph.add_run(text[cursor:match.start()] + match[2])
+                    add_inline(paragraph, text[cursor:match.start()] + match[2])
                     add_note(paragraph, groups)
                     cursor = match.end()
                 elif any(re.fullmatch(r".{2,90}[,，]\s*(?:18|19|20)\d{2}[a-z]?", key) for key in groups):
                     raise ValueError(f"无法对应页下注的引证 {match[1]}")
-        for index, fragment in enumerate(re.split(r"\*\*(.*?)\*\*", text[cursor:])):
-            if fragment:
-                paragraph.add_run(fragment).bold = bool(index % 2)
+        add_inline(paragraph, text[cursor:])
 
     bibliography = False
-    counters = [0, 0]
+    counters = [0, 0, 0]
     lines = Path(markdown).read_text(encoding="utf-8-sig").splitlines()
     table_until = 0
     for index, raw in enumerate(lines):
@@ -133,12 +204,41 @@ def export_word(markdown, destination, profile=DEFAULT_PROFILE, references=()):
             if any(len(row) != len(rows[0]) for row in rows):
                 raise ValueError("Markdown 表格各行列数不一致")
             table = doc.add_table(rows=0, cols=len(rows[0]), style="Table Grid")
+            if notes is not None:
+                borders = xml(table._tbl.tblPr, "tblBorders")
+                for side in ("top", "bottom", "left", "right", "insideH", "insideV"):
+                    xml(borders, side, val="single" if side in {"top", "bottom"} else "nil", sz=4)
             for row_index, values in enumerate(rows):
                 row = table.add_row()
                 if row_index == 0:
                     xml(row._tr.get_or_add_trPr(), "tblHeader")
                 for cell, value in zip(row.cells, values):
-                    add_text(cell.paragraphs[0], value.strip())
+                    p = cell.paragraphs[0]
+                    p.paragraph_format.keep_with_next = row_index == 0
+                    if notes is not None:
+                        p.paragraph_format.line_spacing = Pt(16)
+                        if row_index == 0:
+                            borders = xml(cell._tc.get_or_add_tcPr(), "tcBorders")
+                            xml(borders, "bottom", val="single", sz=4)
+                        elif re.fullmatch(r"[-+−]?[0-9][0-9,.]*%?", value.strip()):
+                            p.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+                    add_text(p, value.strip())
+            continue
+        image = re.fullmatch(r"!\[([^]]*)\]\(([^)]+)\)", line)
+        if notes is not None and not bibliography and image:
+            root = Path(markdown).resolve().parent
+            source = (root / image[2]).resolve()
+            if not source.is_relative_to(root) or not source.is_file():
+                raise ValueError(f"图像须为稿件目录内可用的本地图像 {image[2]}")
+            p = doc.add_paragraph()
+            p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            p.paragraph_format.line_spacing = 1.0
+            p.paragraph_format.keep_with_next = index + 1 < len(lines) and lines[index + 1].strip().startswith("图")
+            picture = p.add_run().add_picture(str(source))
+            if picture.width > Pt(layout["width"]):
+                picture.height = int(picture.height * Pt(layout["width"]) / picture.width)
+                picture.width = Pt(layout["width"])
+            picture._inline.docPr.set("descr", image[1])
             continue
         heading = re.fullmatch(r"(#{1,4}) (.+)", line)
         if heading:
@@ -149,15 +249,20 @@ def export_word(markdown, destination, profile=DEFAULT_PROFILE, references=()):
             if notes is not None and level >= 2 and not bibliography:
                 if title == "摘要":
                     title = "内容提要"
-                elif level == 2 and re.match(r"^[\d一二三四五六七八九十]+、", title):
+                elif level == 2 and title not in {"内容提要", "关键词", "Abstract", "Keywords",
+                                                    "附录", "致谢", "英文题名", "英文摘要", "英文关键词", "English Title"} and not title.startswith("附录"):
                     counters[0] += 1
-                    counters[1] = 0
+                    counters[1:] = [0, 0]
                     number = NUMERALS[counters[0] - 1] if counters[0] <= len(NUMERALS) else str(counters[0])
-                    title = number + "、" + title.split("、", 1)[1]
+                    title = number + "、" + re.sub(r"^[\d一二三四五六七八九十]+[、.．]\s*", "", title)
                 elif level == 3:
                     counters[1] += 1
                     number = NUMERALS[counters[1] - 1] if counters[1] <= len(NUMERALS) else str(counters[1])
-                    title = "（" + number + "）" + title
+                    counters[2] = 0
+                    title = "（" + number + "）" + re.sub(r"^[（(][\d一二三四五六七八九十]+[）)]\s*", "", title)
+                elif level == 4:
+                    counters[2] += 1
+                    title = f"{counters[2]}. " + re.sub(r"^\d+[、.．]\s*", "", title)
             p = doc.add_paragraph(title, "Title" if level == 1 else f"Heading {level - 1}")
             if level == 1:
                 p.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -165,8 +270,12 @@ def export_word(markdown, destination, profile=DEFAULT_PROFILE, references=()):
         elif not bibliography or notes is None:
             caption = bool(re.match(r"^[图表]\s*\d+\s*[：: .、]", line))
             p = doc.add_paragraph(style="Caption" if caption else "Normal")
-            if not caption and not bibliography and not line.startswith("**关键词"):
+            metadata = re.match(r"^(?:\*\*)?(?:关键词|关键词语|Keywords|Key words)[：:　\s*]", line, re.I)
+            if not caption and not bibliography and not metadata:
                 p.paragraph_format.first_line_indent = Pt(layout["size"] * 2)
+            if caption:
+                p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                p.paragraph_format.keep_with_next = line.startswith("表")
             add_text(p, line, citing=not bibliography)
     destination = Path(destination)
     doc.save(destination)

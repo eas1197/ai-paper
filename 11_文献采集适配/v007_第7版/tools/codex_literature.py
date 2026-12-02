@@ -319,14 +319,17 @@ def next_track(counts, batches):
 
 
 def collect(config, work, template, schema, *, resume=False, pilot=None, budget_migration=None,
-            initial_observations=(), external=None):
+            initial_observations=(), external=None, screening_upgrade=None):
     work = work.resolve()
     work.mkdir(parents=True, exist_ok=True)
     phase = config.get("topic_search_phase")
     if phase == "initial":
-        targets = (5,)
+        targets = (3, 5) if config.get("run_mode") == "dev" else (5,)
     elif phase == "supplemental":
-        targets = (5,) if config.get("run_mode") == "dev" else (35,)
+        if config.get("run_mode") == "dev":
+            targets = (5,)
+        else:
+            targets = (30,) if config.get("funnel_literature") == "3+30" else (35,)
     else:
         targets = (10,) if config.get("run_mode") == "dev" else (20, 100)
     if config["target"] not in targets or not 2 <= len(config["theme"].strip()) <= 160:
@@ -360,6 +363,29 @@ def collect(config, work, template, schema, *, resume=False, pilot=None, budget_
             if state["config_sha256"] == previous:
                 state["previous_config_sha256"] = previous
                 state["config_sha256"] = identity
+        prior_code = "1414f772c0e91b0e3f5d40c9d23f1017821be1961e1dab3ed3307fad396a2a32"
+        if resume and state["config_sha256"] in {
+                digest([engine, config, sha(template), sha(schema), code])
+                for code in (prior_code, "cd7875dcef59c9b76bfc1c0d246c6540a744203d5d4c10b2001524e75f49e076")}:
+            state["previous_config_sha256"] = state["config_sha256"]
+            state["config_sha256"] = identity
+        if state["config_sha256"] != identity and screening_upgrade is not None:
+            old = state["config"]
+            counts = track_counts(old, state["observations"])
+            if (not resume or phase != "initial" or old.get("run_mode") != "dev"
+                    or old["target"] != 3 or config["target"] != 5
+                    or digest(state) != screening_upgrade
+                    or dict(old, target=5, tracks=config["tracks"],
+                            max_batches=old["max_batches"] + len(state["batches"])) != config
+                    or [old["tracks"][key]["target"] for key in ("zh", "en")] != [2, 1]
+                    or any(entry["deficit"] for entry in counts.values())):
+                raise ValueError("Only the verified three-paper screening checkpoint can be promoted")
+            state["screening_upgrade"] = {
+                "checkpoint_sha256": screening_upgrade, "prior_config_sha256": state["config_sha256"],
+                "changed_at": now(),
+            }
+            state.update(config=config, config_sha256=identity)
+            write(checkpoint, state)
         if state["config_sha256"] != identity and budget_migration is not None:
             old = state["config"]
             migrated = dict(old, max_batches=config["max_batches"], topic_batch_budget=config["topic_batch_budget"])

@@ -47,3 +47,28 @@ class WordExportTest(unittest.TestCase):
                 self.assertIn("材料，2026", package.read("word/document.xml").decode())
             with self.assertRaisesRegex(ValueError, "无法对应"):
                 export_word(source, folder / "incomplete.docx")
+
+
+    def test_repeat_citations_and_native_table(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            source = folder / "draft.md"
+            source.write_text(
+                "# 研究\n\n## 摘要\n\n摘要文字。\n\n## 研究发现\n\n"
+                "**观察**（林，2024；Smith, 2020）。\n\n重引（林，2024；Smith, 2020）。\n\n"
+                "表1：结果\n\n| 项目 | 数值 |\n| --- | --- |\n| A | 2 |\n",
+                encoding="utf-8")
+            output = export_word(source, folder / "manuscript.docx", references=[
+                {"marker": "林，2024", "entry": "林：《著作》，北京：出版社，2024年，第12页。"},
+                {"marker": "Smith, 2020", "entry": 'Smith, A. 2020. "An Article." Test Journal 5(2):14-32.'},
+            ])
+            with ZipFile(output) as package:
+                body = package.read("word/document.xml").decode()
+                notes = package.read("word/footnotes.xml").decode()
+                self.assertIn("内容提要", body)
+                self.assertIn("一、研究发现", body)
+                self.assertIn("tblHeader", body)
+                self.assertEqual(notes.count("北京：出版社"), 1)
+                self.assertEqual(notes.count("第12页"), 2)
+                self.assertEqual(notes.count("Test Journal"), 1)
+                self.assertIn("<w:i", notes)

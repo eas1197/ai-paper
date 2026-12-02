@@ -598,7 +598,7 @@ class LightReviewTest(unittest.TestCase):
 
 
 
-    def ready_for_review(self, *, external=False):
+    def ready_for_review(self, *, external=False, before_literature=False):
         self.cli("init", "--theme", "Commute", "--research-route", "B", "--review-policy", "light")
         task = self.cli("prepare")
         self.assertEqual(task["review_policy"], "light")
@@ -666,6 +666,8 @@ class LightReviewTest(unittest.TestCase):
             self.submit("research", packet)
         first["event_ids"] = ["E1", "E2"]
         self.assertEqual(self.submit("research", packet)["status"], "initial")
+        if before_literature:
+            return packet
         literature = self.external_literature if external else self.literature
         self.assertEqual(literature("initial", 0)["status"], "supplemental")
         self.assertEqual(load(self.state)["initial_sha256"],
@@ -680,6 +682,100 @@ class LightReviewTest(unittest.TestCase):
             "event_ids": ["E1", "E2"],
         }
         return report
+
+    def test_funnel_preserves_three_native_receipts_and_opens_formal_review(self):
+        from topic_funnel import open_formal_candidate, stage_literature
+
+        packet = self.ready_for_review(before_literature=True)
+        batch = self.base / "funnel"
+        batch.mkdir()
+        en = "American Journal of Sociology"
+        batches = iter(((0, "社会学研究", 2), (10, en, 1),
+                        (20, "社会学研究", 1), (30, en, 1)))
+
+        def invoke(*args, **kwargs):
+            return _native_literature(*next(batches))(*args, **kwargs)
+
+        with patch("codex_literature.cli_executable", return_value="unused"), \
+             patch("codex_literature.invoke", side_effect=invoke):
+            screened, status = stage_literature(batch, "C01", packet)
+            self.assertEqual(status, "funnel_screened")
+            self.assertEqual(len(screened["literature"]["rows"]), 3)
+            winner, status = stage_literature(batch, "C01", packet, winner=True)
+        self.assertEqual(status, "supplemental")
+        first_three = {row["article_id"] for row in screened["literature"]["rows"]}
+        final_five = {row["article_id"] for row in winner["literature"]["rows"]}
+        self.assertEqual(len(final_five), 5)
+        self.assertTrue(first_three < final_five)
+        self.assertEqual(load(batch / "screening_receipts/C01/literature_matrix.json"),
+                         screened["literature"])
+        selection = batch / "select"
+        selection.mkdir()
+        (selection / "events.jsonl").write_text(
+            '{"type":"thread.started","thread_id":"independent"}\n{"type":"turn.completed"}\n',
+            encoding="utf-8")
+        write(selection / "result.json", {"fixture": "Independent horizontal challenge"})
+        version = self.base / "v009_第9版"
+        with patch.object(staged_topic, "VERSION", version), patch.object(
+                staged_topic.run_mode, "research_run",
+                side_effect=lambda work: load(work / "run_manifest.json")):
+            formal_id, status = open_formal_candidate(winner, selection, "independent", "Test competing mechanism")
+            self.assertEqual(status, "preliminary_review")
+            work = version / "runs_candidate" / formal_id
+            state = load(work / "staged_topic.json")
+            self.assertEqual(staged_topic.verify_light_literature(work, state, "initial"),
+                             winner["receipt_sha256"])
+            self.assertFalse((work / "supplemental").exists())
+            self.assertEqual(state["history"], [])
+
+    def test_direct_funnel_handoff_reuses_three_and_supplements_thirty(self):
+        from topic_funnel import open_formal_candidate, stage_literature
+
+        packet = self.ready_for_review(before_literature=True)
+        batch = self.base / "funnel"
+        batch.mkdir()
+        en = "American Journal of Sociology"
+        batches = iter(((0, "社会学研究", 2), (10, en, 1)))
+
+        def invoke(*args, **kwargs):
+            return _native_literature(*next(batches))(*args, **kwargs)
+
+        with patch("codex_literature.cli_executable", return_value="unused"), \
+             patch("codex_literature.invoke", side_effect=invoke):
+            record, status = stage_literature(batch, "C01", packet, round_number=1)
+        self.assertEqual(status, "funnel_screened")
+        selection = batch / "select"
+        selection.mkdir()
+        (selection / "events.jsonl").write_text(
+            '{"type":"thread.started","thread_id":"independent"}\n{"type":"turn.completed"}\n',
+            encoding="utf-8")
+        write(selection / "result.json", {"fixture": "Independent challenge"})
+        version = self.base / "v009_第9版"
+        for name in ("search_prompt.txt", "sociology_review.md"):
+            version.mkdir(exist_ok=True)
+            (version / name).write_bytes((staged_topic.VERSION / name).read_bytes())
+        with patch.object(staged_topic, "VERSION", version), patch.object(
+                staged_topic.run_mode, "research_run",
+                side_effect=lambda work: load(work / "run_manifest.json")):
+            formal_id, status = open_formal_candidate(
+                record, selection, "independent", "Competing mechanism", direct=True)
+            self.assertEqual(status, "preliminary_review")
+            work = version / "runs_candidate" / formal_id
+            state = load(work / "staged_topic.json")
+            self.assertEqual(len(load(work / "initial/literature_matrix.json")["rows"]), 3)
+            self.assertEqual(staged_topic.track_allocation(state, "supplemental"), {"zh": 19, "en": 11})
+            with self.assertRaisesRegex(ValueError, "Search not authorized"):
+                staged_topic.search(work, state, "supplemental", False)
+            # Supply the post-review state to isolate the production search contract.
+            state["status"] = "supplemental"
+            first = staged_topic.search(work, state, "supplemental", False,
+                external=self.external_batch("supplemental", 20, "社会学研究", 19))
+            self.assertEqual(first["status"], "supplemental")
+            second = staged_topic.search(work, state, "supplemental", True,
+                external=self.external_batch("supplemental", 50, en, 11))
+            self.assertEqual((second["count"], second["status"]), (33, "final_review"))
+            self.assertEqual(staged_topic.verify_light_literature(work, state, "initial"),
+                             record["receipt_sha256"])
 
     def test_external_tracks_preserve_language_deficits_and_cross_phase_dedup(self):
         self.cli("init", "--theme", "Commute", "--research-route", "B", "--review-policy", "light")

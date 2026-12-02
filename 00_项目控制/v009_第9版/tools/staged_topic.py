@@ -154,6 +154,7 @@ def light_review(work, state, manifest=None):
                 or state.get("firsthand_observation") != manifest.get("firsthand_observation")
                 or state.get("candidate_screening") != manifest.get("candidate_screening")
                 or state.get("field_selection") != manifest.get("field_selection")
+                or state.get("funnel_literature") != manifest.get("funnel_literature")
                 or state.get("policy_sha256") != digest(POLICY) or state.get("theme") != manifest.get("theme")):
             raise ValueError("Staged review policy changed")
         return True
@@ -229,14 +230,25 @@ def theories(folder, state):
     return accepted
 
 
+FUNNEL_LITERATURE = {"initial": 3, "supplemental": 30}
+
+
+def literature_policy(state):
+    if state.get("funnel_literature") == FUNNEL_LITERATURE and state["mode"] == "formal":
+        return FUNNEL_LITERATURE
+    return POLICY[state["mode"]]
+
+
 def track_allocation(state, phase):
+    if literature_policy(state) is FUNNEL_LITERATURE:
+        return {"zh": 2, "en": 1} if phase == "initial" else {"zh": 19, "en": 11}
     configured = state.get("literature_allocation")
     if configured is not None:
         return configured[phase]
     return {"zh": 22, "en": 13} if POLICY[state["mode"]][phase] == 35 else {"zh": 3, "en": 2}
 
 
-def search(work, state, phase, resume, *, budget_migration=None, external=None):
+def search(work, state, phase, resume, *, budget_migration=None, external=None, screening_upgrade=None):
     allowed = "initial" if phase == "initial" else "supplemental"
     if state["status"] != allowed:
         raise ValueError("Search not authorized in this state; reuse existing evidence during revisions")
@@ -248,7 +260,9 @@ def search(work, state, phase, resume, *, budget_migration=None, external=None):
     if light:
         load_research(work, state)
     budget = manifest["workload"]["11"] if manifest else {}
-    limit = POLICY[state["mode"]][phase]
+    screening = state.get("funnel_screening") and phase == "initial"
+    limits = literature_policy(state)
+    limit = 3 if screening else limits[phase]
     plan = issue_plan(work, state) if state.get("issue_search") else None
     journals = [*POLICY["journals"], *(row["name"] for row in plan.get("specialist_journals", []))] if plan else POLICY["journals"]
     theme = state.get("question", state["theme"]) if initial else state["theme"]
@@ -270,13 +284,15 @@ def search(work, state, phase, resume, *, budget_migration=None, external=None):
             theme += "；比较候选解释与反诘提出的机制：" + exchange["search_focus"]
         theme = "初查：" + theme + "。同时单列经典理论与权威解释。"
     if plan:
-        theme = state.get("question", state["theme"])
+        theme = state.get("question", state["theme"]) if initial else state["theme"]
     config = {"theme": theme, "target": limit, "topic_search_phase": phase,
               "journals": journals, "max_batches": budget.get("max_batches", 3),
               "timeout_seconds": budget.get("timeout_seconds", 720),
               "excluded_titles": [row["title"] for row in initial["rows"]] if initial else []}
+    if limits is FUNNEL_LITERATURE and phase == "supplemental":
+        config["funnel_literature"] = "3+30"
     if state.get("literature_tracks"):
-        allocation = track_allocation(state, phase)
+        allocation = {"zh": 2, "en": 1} if screening else track_allocation(state, phase)
         english = POLICY["journals"][-2:]
         config["tracks"] = {
             "zh": {"journals": POLICY["journals"][:-2], "target": allocation["zh"]},
@@ -300,6 +316,8 @@ def search(work, state, phase, resume, *, budget_migration=None, external=None):
                     and type(extra) is int and extra >= 1
                     and isinstance(grant.get("authorization"), str) and grant["authorization"].strip()):
                 base_limit += extra
+        if phase == "initial" and not screening:
+            base_limit += state.get("funnel_initial_screened_batches", 0)
         config.update(run_mode="dev", search_action_budget=budget["native_search_actions"],
                       workload_sha256=manifest["workload_sha256"], topic_batch_budget=True,
                       max_batches=base_limit)
@@ -310,14 +328,14 @@ def search(work, state, phase, resume, *, budget_migration=None, external=None):
         initial, original = receipt(first, journals)
         if digest(initial) != state["initial_sha256"]:
             raise ValueError("Initial evidence changed after review")
-        selected = initial["rows"][:POLICY[state["mode"]]["initial"]]
+        selected = initial["rows"][:limits["initial"]]
         if state.get("literature_tracks"):
             selected = initial["rows"]
         ids = {row["observation_id"] for paper in selected
                for row in paper["provenance"]}
         original_rows = [row for row in original["observations"] if row["observation_id"] in ids]
     bundle = collect(config, folder, VERSION / "search_prompt.txt", SCHEMA, resume=resume,
-                     budget_migration=budget_migration, external=external,
+                     budget_migration=budget_migration, external=external, screening_upgrade=screening_upgrade,
                      initial_observations=original_rows if config.get("topic_batch_budget") or config.get("tracks") else ())
     matrix, checkpoint = receipt(folder, journals)
     if plan:
@@ -340,7 +358,7 @@ def search(work, state, phase, resume, *, budget_migration=None, external=None):
                   for row in checkpoint["observations"]]
         merged, conflicts = group([*original_rows, *scoped])
         count = len(merged)
-        ready = complete and count >= sum(POLICY[state["mode"]].values())
+        ready = complete and count >= sum(limits.values())
         if ready and bundle["status"] != "experimental_budget_exceeded":
             write(work / "merged_literature.json", {"rows": merged, "conflicts": conflicts,
                   "initial_sha256": digest(initial), "supplemental_sha256": digest(matrix)})
@@ -350,7 +368,8 @@ def search(work, state, phase, resume, *, budget_migration=None, external=None):
         if light:
             if phase == "initial":
                 state.update(initial_sha256=digest(matrix),
-                             status="preliminary_review" if state["mode"] == "formal" else "supplemental",
+                             status=("funnel_screened" if screening else
+                                     "preliminary_review" if state["mode"] == "formal" else "supplemental"),
                              question=load(work / "explanation_exchange.json")["candidate_question"])
             else:
                 state.update(merged_sha256=digest(load(work / "merged_literature.json")), status="final_review")
@@ -439,7 +458,7 @@ def advance(work, state):
     assessed = state.get("latest_search", {})
     if (phase == "supplemental" and assessed.get("phase") == phase
             and assessed.get("collection_sha256") == catalog["collection_sha256"]):
-        count = assessed["verified_count"] - POLICY[state["mode"]]["initial"]
+        count = assessed["verified_count"] - literature_policy(state)["initial"]
     tracks = assessed.get("tracks", {}) if assessed.get("collection_sha256") == catalog["collection_sha256"] else {}
     if tracks:
         count = config["target"] - sum(row["deficit"] for row in tracks.values())
@@ -1240,6 +1259,9 @@ def prepare(work, state):
 
 
 def main():
+    if sys.argv[1:2] == ["funnel"]:
+        from topic_funnel import main as funnel_main
+        return funnel_main(sys.argv[2:])
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("init", "research", "reality", "exchange", "issue", "initial", "supplemental", "advance", "review", "prepare", "status", "s08"))
     parser.add_argument("run_id")

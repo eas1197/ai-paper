@@ -22,3 +22,6 @@
 
 # GitHub 阅读快照保留目录占位及一份阶段验收摘要
 !**/.gitkeep
+
+# Native competitive topic runs carry local evidence.
+runs_funnel/

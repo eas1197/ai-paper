@@ -37,9 +37,10 @@
 ```mermaid
 flowchart TD
     BASE["公共知识底座 01–03｜期刊库、文章结构、学术语言"]
-    A["现实探索、独立反诘与自主选题 00 / 05"]
-    B["初查 5 篇 04 / 11"]
-    B2["补查 35 篇并跨批去重"]
+    A["公开亲历 ≥30｜至少5个生活领域｜场域比较"]
+    A2["≥10题筛5｜五题同批独评选2"]
+    B["两题各初查3篇｜独立比较自主定题"]
+    B2["仅胜题补查30篇并跨阶段去重"]
     C2{"终审：独立轻审与标准社会学门禁"}
     C{"学术初审与材料可行性审查"}
     D["S08 研究设计冻结"]
@@ -54,7 +55,7 @@ flowchart TD
     P["09 期刊投稿适配（可选）"]
 
     BASE -.研究范式.-> A
-    A --> B --> C
+    A --> A2 --> B --> C
     C -->|通过| B2 --> C2
     C2 -->|通过| D --> E
     C2 -->|待核或返修| R
@@ -150,17 +151,14 @@ python socioweave.py incubate --topic "教育与阶层" --paradigm quant
 | 实验模式 | `--mode dev`（默认） | 5 篇 | 5 篇 | 10 篇 |
 | 正式候选模式 | `--mode formal` | 5 篇 | 35 篇 | 40 篇 |
 
-实验模式用于快速验证研究流程；正式候选模式用于正式规模的文献核验与研究设计。35 篇是补查目标，不包含此前已通过核验的 5 篇初查文献。数量达标不等于学术审查通过。
+正式自主选题从真实个人亲历出发，优先关注中国重要社会发展议题。全量候选筛五题，独立横评一次比较五题再选两题。两题各查中文两篇、英文一篇，独立比较后确定胜题。胜题通过正式初审和设计审查后补查中文十九篇、英文十一篇，沿用学术门禁和跨阶段去重。
 
 ```bash
-# 实验模式（5+5）：可显式要求完整实验论文
-python socioweave.py topic init demo_001 --mode dev --research-route B --review-policy light --theme "教育与阶层" --full-paper
-
-# 正式候选模式（5+35）
-python socioweave.py topic init formal_001 --mode formal --research-route B --review-policy light --theme "教育与阶层"
+python socioweave.py topic funnel study001
+python socioweave.py write export --attempt PATH
 ```
 
-正式候选运行的后续 topic 命令也须指定 `--mode formal`。注意：`--full-paper` 仅用于实验模式，不会自动提高文献数量。中文七刊与英文两刊分别记账。初查中文 3 篇、英文 2 篇，正式补查中文 22 篇、英文 13 篇，实验补查中文 3 篇、英文 2 篇。正式 6.0C 以 B/light 启动，终审同时执行标准社会学门禁。完整阶段命令、凭证要求和恢复入口见[运行手册](docs/v6.0/workflow.md)。
+Word 导出默认使用《中国社会科学》体例。可显式使用 `--word author_date`。继续旧运行时保留其原文献配额，接口和凭证要求见[运行手册](docs/v6.0/workflow.md)。
 
 ### Python 模块调用示例
 
