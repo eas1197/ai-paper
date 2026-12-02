@@ -135,6 +135,7 @@ def init(run_id, mode, theme, *, full_paper=False, research_route="A", review_po
         if mode == "dev":
             state["firsthand_observation"] = manifest["firsthand_observation"] = True
             state["candidate_screening"] = manifest["candidate_screening"] = True
+            state["field_selection"] = manifest["field_selection"] = True
         manifest["staged_review_policy"] = {"review_policy": "light", "research_route": "B"}
         write(work / "run_manifest.json", manifest)
     write(work / "staged_topic.json", state)
@@ -152,6 +153,7 @@ def light_review(work, state, manifest=None):
         if (manifest.get("staged_review_policy") != {"review_policy": "light", "research_route": "B"}
                 or state.get("firsthand_observation") != manifest.get("firsthand_observation")
                 or state.get("candidate_screening") != manifest.get("candidate_screening")
+                or state.get("field_selection") != manifest.get("field_selection")
                 or state.get("policy_sha256") != digest(POLICY) or state.get("theme") != manifest.get("theme")):
             raise ValueError("Staged review policy changed")
         return True
@@ -944,6 +946,73 @@ def screen_candidate_questions(exchange, events):
     return True
 
 
+FIELD_SELECTION_INSTRUCTION = (
+    "真实性是入选底线。先说明发现事件中的关系角色、相冲突的规则或行动期待、可以区分的解释。"
+    "产品使用、技术故障、消费操作和生活技巧通常淘汰；有来源能观察到组织、家庭或群体关系时才考虑。"
+    "先固定核心学术问题，再比较发现情境和至少一个不同情境。逐项写明经验锚点、关系角色、"
+    "可观察的机制与竞争解释、材料及取证限制，按解释和取证能力取舍。经验锚点须引用事件 ID，"
+    "可以引用发现事件说明经验桥梁，但须说明它能支持什么以及目标情境哪里仍待核。"
+    "初选场域后查公开亲历并记录反例或可能推翻解释的观察，再据实形成具体问句并初核材料。"
+    "没有可观察场域就令 selected_question 为 null 并说明障碍；不得把设想作为已观察事实。"
+    "在 exchange.field_selection 写 discovery_event_ids、selected_field、decision_reason、"
+    "candidates。按发现场域、备选场域的顺序记录。每项含 context、anchor_event_ids、empirical_basis、social_relations、"
+    "empirical_tension、mechanism_test、material_limits；context 是各场域的唯一名称。"
+    "field_selection 另写 observation_event_ids 和 feasibility，记录入选场域实际观察、"
+    "来源边界及剩余缺口。转场时 observation_event_ids 须包含发现事件之外的新事件。"
+    "入选项 academic_question 须与 exchange.academic_question 一致，question 须为入选场域的具体问句。"
+    "让 exchange.search_focus 和 issue_plan 随具体问句对齐。"
+)
+
+
+def validate_field_selection(exchange, events):
+    field = exchange.get("field_selection")
+    if not isinstance(field, dict):
+        raise ValueError("Record the empirical field comparison before literature search")
+
+    def event_ids(record, key):
+        ids = record.get(key)
+        if not isinstance(ids, list) or not ids or not all(
+                isinstance(item, str) and item in events for item in ids):
+            raise ValueError(f"{key} must refer to traceable firsthand events")
+        return set(ids)
+
+    discovery = event_ids(field, "discovery_event_ids")
+    observation = event_ids(field, "observation_event_ids")
+    candidates = field.get("candidates")
+    if not isinstance(candidates, list) or len(candidates) < 2:
+        raise ValueError("Compare the discovery field with at least one alternative")
+    contexts = {}
+    for row in candidates:
+        if not isinstance(row, dict) or not all(nonempty_text(row.get(key)) for key in (
+                "context", "empirical_basis", "social_relations", "empirical_tension",
+                "mechanism_test", "material_limits")):
+            raise ValueError("Explain the empirical and analytical basis of each field")
+        name = normalize(row["context"])
+        if not name or name in contexts:
+            raise ValueError("Compare distinct empirical fields")
+        contexts[name] = event_ids(row, "anchor_event_ids")
+    selected = field.get("selected_field")
+    if not nonempty_text(selected) or normalize(selected) not in contexts:
+        raise ValueError("Select a field from the comparison")
+    if not all(nonempty_text(field.get(key)) for key in ("decision_reason", "feasibility")):
+        raise ValueError("Record the field decision and preliminary materials check")
+    if not discovery <= next(iter(contexts.values())):
+        raise ValueError("List the discovery field first and link its discovery events")
+    if not observation <= contexts[normalize(selected)]:
+        raise ValueError("Link actual field observations to the selected field")
+    if normalize(selected) != next(iter(contexts)):
+        discovery_sources = set().union(*(events[key] for key in discovery))
+        if not any(events[key] - discovery_sources for key in observation - discovery):
+            raise ValueError("A field transfer requires a new firsthand event in the selected field")
+    screening = exchange["candidate_screening"]
+    question = next(row for row in screening["candidates"]
+                    if row["question"] == screening["selected_question"])
+    if (not nonempty_text(exchange.get("academic_question"))
+            or question.get("academic_question") != exchange["academic_question"]
+            or not observation <= set(question["event_ids"])):
+        raise ValueError("Bind the selected field observations to the existing question pair")
+
+
 def record_research(work, state, packet):
     """Accept B's jointly developed artifacts through the existing evidence checks."""
     if state.get("research_route") != "B" or state["status"] != "research_exploration":
@@ -977,6 +1046,12 @@ def record_research(work, state, packet):
     if not light:
         for stage in TASKS:
             check_topic_reasoning(stage, packet["topic_reasoning"].get(stage, {}), {"verdict": "REVISE"})
+    if state.get("firsthand_observation"):
+        firsthand_events(packet["reality"], comparison, packet["event_packet"]["sources"])
+        if not nonempty_text(exchange.get("empirical_comparison")):
+            raise ValueError("Explain how the event comparison generated the empirical question before theorizing")
+    if state.get("field_selection"):
+        validate_field_selection(exchange, events)
     validate_issue_plan(packet["issue_plan"])
     candidate = {**state, "status": "reality"}
     record_reality(work, candidate, packet["reality"])
@@ -993,11 +1068,6 @@ def record_research(work, state, packet):
     state.update(candidate, research_packet_sha256=digest(packet))
 
 
-
-    if state.get("firsthand_observation"):
-        firsthand_events(packet["reality"], comparison, packet["event_packet"]["sources"])
-        if not nonempty_text(exchange.get("empirical_comparison")):
-            raise ValueError("Explain how the event comparison generated the empirical question before theorizing")
 def prepare(work, state):
     status = state["status"]
     light = light_review(work, state)
@@ -1033,6 +1103,8 @@ def prepare(work, state):
                         "若全部平庸则 selected_question 为 null；无可用观察线索也可提交空 candidates 并说明理由。"
                         "有入选题时 selected_question 与 candidate_question 一致。"
                     )} if state.get("candidate_screening") else {}),
+                    **({"field_selection_instruction": FIELD_SELECTION_INSTRUCTION}
+                       if state.get("field_selection") else {}),
                     "observation_contract": (
                         "在 reality.sources 为亲历记录标注 kind=firsthand_account，并填写 locator、context、action、result。"
                         "在 event_packet 以 source_id 连接不同事件的当事人自述。"
@@ -1095,6 +1167,13 @@ def prepare(work, state):
                     "按解释价值评价问题，并在原审查意见中说明表达问题。"
                     "分别判断来源是否真实启发了问题与正式设计材料是否可比、充分；后两项在 material_support 判断。"
                     "来源或生成过程不足时退回修改。"
+                )
+            if state.get("field_selection"):
+                task["field_selection_review_instruction"] = (
+                    "通过原 question_origin 和 material_support 复核发现材料的社会学价值、"
+                    "核心问句在备选场域是否仍成立、取舍依据、入选场域的真实观察和反例。"
+                    "核对研究对象、具体问句、设计和取证范围是否一致。"
+                    "区分经验桥梁与目标场域证据，按现有审查出口记录需修订或材料待核。"
                 )
         return task
     task = {"status": status, "theme": state["theme"], "question": state.get("question"),

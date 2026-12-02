@@ -643,6 +643,28 @@ class LightReviewTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "mechanism"):
             self.submit("research", packet)
         first["mechanism"] = "Employers can reclaim evening time"
+        self.assertIn("field_selection_instruction", task)
+        with self.assertRaisesRegex(ValueError, "empirical field comparison"):
+            self.submit("research", packet)
+        self.assertFalse((self.work / "research_packet.json").exists())
+        exchange["academic_question"] = first["academic_question"] = "Who controls time saved on commuting?"
+        basis = dict(anchor_event_ids=["E1"], empirical_basis="Observed work schedule shifts",
+                     social_relations="Employer and employee", empirical_tension="Competing claims on evenings",
+                     mechanism_test="Compare workload and schedule rules",
+                     material_limits="Schedules require independent corroboration")
+        exchange["field_selection"] = dict(
+            discovery_event_ids=["E1"], observation_event_ids=["E1"],
+            selected_field="Shift swaps", decision_reason="Compare observed schedule control",
+            feasibility="One firsthand schedule account, employer records pending",
+            candidates=[dict(basis, context="Commute changes"), dict(basis, context="Shift swaps")])
+        with self.assertRaisesRegex(ValueError, "field transfer requires"):
+            self.submit("research", packet)
+        field = exchange["field_selection"]
+        field["observation_event_ids"] = ["E2"]
+        field["candidates"][1]["anchor_event_ids"] = ["E2"]
+        with self.assertRaisesRegex(ValueError, "existing question pair"):
+            self.submit("research", packet)
+        first["event_ids"] = ["E1", "E2"]
         self.assertEqual(self.submit("research", packet)["status"], "initial")
         literature = self.external_literature if external else self.literature
         self.assertEqual(literature("initial", 0)["status"], "supplemental")
@@ -663,7 +685,7 @@ class LightReviewTest(unittest.TestCase):
         self.cli("init", "--theme", "Commute", "--research-route", "B", "--review-policy", "light")
         state = load(self.state)
         manifest = load(self.work / "run_manifest.json")
-        for key in ("firsthand_observation", "candidate_screening"):
+        for key in ("firsthand_observation", "candidate_screening", "field_selection"):
             state.pop(key)
             manifest.pop(key)
         write(self.work / "run_manifest.json", manifest)
