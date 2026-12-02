@@ -43,6 +43,35 @@ class IntakeTest(unittest.TestCase):
         altered['claims'][1]['source_ids'] = ['unknown']
         self.assertEqual(qual.receive(task, altered)['status'], 'needs_revision')
 
+    def test_progressive_intake_accepts_split_paragraphs_and_rejects_wrong_chapter(self):
+        task, draft = fixture()
+        task["progressive_structure"] = True
+        for index, chapter in enumerate(task["sections"], 1):
+            old, new = f"{'一二三四五六'[index - 1]}、{chapter['section']}", f"{index}、{chapter['section']}"
+            chapter.update(subsections=[{"title": "分节"}], matrix_results=index >= 5,
+                           dimension_ids=["D1"] if index == 5 else [])
+            draft["manuscript"] = draft["manuscript"].replace(f"## {old}\n", f"## {new}\n### 分节\n")
+            for claim in draft["claims"]:
+                if claim["section"] == old:
+                    claim["section"] = new
+        draft["pack_id"] = value_hash(task)
+        draft["manuscript"] = draft["manuscript"].replace("### 分节\n", "### 分节\n\n独立段落。\n\n")
+        self.assertEqual(qual.receive(task, draft)["status"], "needs_review")
+        task["matrix"]["rows"].append(dict(task["matrix"]["rows"][0], dimension_id="D2"))
+        task["sections"][4]["dimension_ids"].append("D2")
+        draft["claims"].append(dict(draft["claims"][0], claim_id="summary-D2", dimension_id="D2"))
+        draft["pack_id"] = value_hash(task)
+        self.assertTrue(any("未覆盖分配的经验维度：D2" in error for error in qual.receive(task, draft)["errors"]))
+        task["matrix"]["rows"][-1]["status"] = "unresolved"
+        draft["claims"].pop()
+        draft["pack_id"] = value_hash(task)
+        self.assertEqual(qual.receive(task, draft)["status"], "needs_review")
+        task["sections"][4]["dimension_ids"] = ["D2"]
+        draft["pack_id"] = value_hash(task)
+        self.assertTrue(any("未分配" in error for error in qual.receive(task, draft)["errors"]))
+        draft["manuscript"] = draft["manuscript"].replace("### 分节", "### 偏离任务", 1)
+        self.assertTrue(any("分节" in error for error in qual.receive(task, draft)["errors"]))
+
     def test_reject_missing_section_and_wrong_pack(self):
         task, draft = fixture()
         draft['pack_id'] = 'wrong'
@@ -112,6 +141,63 @@ class LoopTest(unittest.TestCase):
             self.assertIn('制度规则与条件比较', final.read_text(encoding='utf-8'))
             final.write_text('tampered', encoding='utf-8')
             with self.assertRaises(ValueError):
+                qual.export_delivery(work)
+
+    def test_progressive_run_preserves_chapter_prose_and_requires_all_receipts(self):
+        task, draft = fixture()
+        task["progressive_structure"] = True
+        task["reviewed_writing_plan"] = {"plan_contract": "progressive_v2"}
+        for index, chapter in enumerate(task["sections"], 1):
+            old = f"{'一二三四五六'[index - 1]}、{chapter['section']}"
+            new = f"{index}、{chapter['section']}"
+            chapter.update(subsections=[{"title": "分节"}], matrix_results=index >= 5,
+                           dimension_ids=["D1"] if index == 5 else [])
+            draft["manuscript"] = draft["manuscript"].replace(f"## {old}\n", f"## {new}\n### 分节\n")
+            for claim in draft["claims"]:
+                if claim["section"] == old:
+                    claim["section"] = new
+        calls = []
+
+        def provider(role, request, folder):
+            calls.append(request)
+            ident = f"synthetic-{len(calls)}"
+            if role == "review":
+                return review_fixture(folder, request, thread=ident)
+            if request.get("chapter_only"):
+                number = request["chapter_number"]
+                self.assertEqual(len(request["prior_chapters"]), number - 1)
+                heading = f"{number}、{request['chapter_only']['section']}"
+                body = draft["manuscript"].split(f"## {heading}", 1)[1].split("\n## ", 1)[0]
+                manuscript = f"## {heading}{body.rstrip()}\n\n保存章节 {number}。"
+            else:
+                self.assertTrue(request["abstract_only"])
+                self.assertEqual(len(request["chapter_drafts"]), len(task["sections"]))
+                heading = "摘要"
+                manuscript = draft["manuscript"].split("\n## 1、", 1)[0]
+            claims = [claim for claim in draft["claims"] if claim["section"] == heading]
+            response = dict(draft, pack_id=value_hash(task), manuscript=manuscript,
+                            claims=claims, references=draft["references"] if claims else [])
+            folder.mkdir(parents=True)
+            qual.write(folder / "response.json", response)
+            qual.write(folder / "login_status.json", {"chatgpt": True})
+            (folder / "prompt.txt").write_text("synthetic", encoding="utf-8")
+            events = [{"type": "thread.started", "thread_id": ident}, {"type": "turn.completed"}]
+            (folder / "events.jsonl").write_text("\n".join(map(json.dumps, events)), encoding="utf-8")
+            return response, qual.native_receipt(folder)
+
+        with tempfile.TemporaryDirectory() as folder:
+            work = Path(folder) / "run"
+            result = qual.run_loop(task, work, provider, context=task)
+            self.assertEqual(result["status"], "passed", result)
+            qual.publish_current(work)
+            exported = Path(qual.export_delivery(work)["files"]["manuscript.md"]).read_text(encoding="utf-8")
+            self.assertEqual(exported.count("保存章节"), len(task["sections"]))
+            gate = work / "qualitative_gate.json"
+            report = qual.load(gate)
+            del report["history"][0]["chapter_invocations"]
+            qual.write(gate, report)
+            qual.publish_current(work)
+            with self.assertRaisesRegex(ValueError, "Missing saved chapter"):
                 qual.export_delivery(work)
 
     def test_exhausted_machine_revision_cannot_export(self):

@@ -43,12 +43,13 @@ def verify_material_review(work, path, decision, question):
         return hashlib.sha256(file.read_bytes()).hexdigest()
     conversion_hash = hashlib.sha256(json.dumps(conversion, sort_keys=True, ensure_ascii=False,
                                                  separators=(",", ":")).encode()).hexdigest()
+    events_name = "external_materials.json" if receipt.get("engine") == "external_snapshot_v1" else "events.jsonl"
     if (hashlib.sha256(raw_receipt).hexdigest() != decision.get("receipt_sha256")
             or receipt.get("run_id") != work.name
             or receipt.get("status") != "pending_independent_review"
             or not receipt.get("tool_events")
             or receipt.get("conversion_sha256") != conversion_hash
-            or sha(folder / "events.jsonl") != receipt.get("events_sha256")
+            or sha(folder / events_name) != receipt.get("events_sha256")
             or sha(folder / "response.json") != receipt.get("response_sha256")):
         raise ValueError(f"{path}: search receipt or raw evidence has changed")
     if conversion.get("new_question") != question and not decision.get("reviewed_reuse"):

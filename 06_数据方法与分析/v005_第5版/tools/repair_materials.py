@@ -4,7 +4,7 @@ import json
 import shutil
 
 from qual_materials import PUBLIC_EVENT_SOURCES, cli_executable, invoke, read_materials, schema
-from question_binding import evidence_digest, file_hash
+from question_binding import evidence_digest, file_hash, theory_content
 from run_mode import load, write
 
 REPAIR_BATCH_LIMIT = 2
@@ -12,14 +12,8 @@ REPAIR_BATCH_LIMIT = 2
 
 def rebind_requirements(work, parent, original, revised):
     """Version evidence requirements without modifying theory or acquisition history."""
-    if {k: v for k, v in original.items() if k != "dimensions"} != {
-            k: v for k, v in revised.items() if k != "dimensions"}:
+    if theory_content(original) != theory_content(revised):
         raise ValueError("Evidence requirement correction changed the theoretical framework")
-    def theory(value):
-        return [{k: v for k, v in row.items() if k != "needed_material"}
-                for row in value["dimensions"]]
-    if theory(original) != theory(revised):
-        raise ValueError("Evidence requirement correction changed a theoretical dimension")
     if original == revised:
         return parent
     path = parent.parent / f"requirements_{evidence_digest(revised)[:14]}"
@@ -39,6 +33,8 @@ def rebind_requirements(work, parent, original, revised):
 
 
 def repair(work, parent, framework, items, budget, review_key):
+    if theory_content(framework) != theory_content(load(parent / "framework.json")):
+        raise ValueError("A material-only amendment cannot change theory; obtain a new review and collection")
     root = work / "qualitative_framework"
     intended = {"parent_receipt_sha256": file_hash(parent / "material_receipt.json"),
                 "items": items, "framework_sha256": evidence_digest(framework)}

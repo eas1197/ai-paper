@@ -19,7 +19,7 @@
 
 ## 6.0B light
 
-6.0C（单次轻审模式）：新建实验时使用 `init <run_id> --mode dev --research-route B --review-policy light --theme <主题>`。后续命令读取运行已绑定的策略。按 `prepare → research → initial → supplemental → prepare → review → s08` 推进。正式候选和既有 standard 运行沿用上文。
+6.0C（单次轻审模式）：新建实验时使用 `init <run_id> --mode dev --research-route B --review-policy light --theme <主题>`。后续命令读取运行已绑定的策略。按 `prepare → research → initial → supplemental → prepare → review → s08` 推进。正式 B/light 在初查后使用上文标准完成学术初审和设计审查，再进入补查，终审同时执行三问和上文标准。既有 standard 运行沿用上文。
 
 探索包提交 `reality`、`event_packet`、`exchange`、`issue_plan`。`exchange` 保留 `expectation`、`observation`、`initial_explanation`、`candidate_question`、`research_actor`、`search_focus`。研究者在 `challenge` 写明竞争解释和反例。程序绑定探索包、实际事件比较和查证方向。
 

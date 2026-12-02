@@ -30,18 +30,19 @@ def parse_structure(text, structure, profile, errors):
     if len(sections) != sum(h[1] == "##" for h in main):
         errors.append("二级标题不得重复")
     default = [{"heading": f"{n}、{s['title']}", "functions": [s["id"]]}
-               for n, s in zip("一二三四五六", profile["sections"])]
+               for n, s in zip(range(1, len(profile["sections"]) + 1) if profile.get("progressive") else
+                               "一二三四五六", profile["sections"])]
     structure = structure or default
     expected_functions = [s["id"] for s in profile["sections"]]
     if [k for row in structure for k in row["functions"]] != expected_functions or any(
             not row["functions"] for row in structure):
-        errors.append("须按照架构顺序完成六项论证任务；合并时仍须逐项列出")
+        errors.append("须按照计划顺序完成规定的论证任务；合并时仍须逐项列出")
     if structure != default and any(len(row["functions"]) > 1 and not present(row.get("reason")) for row in structure):
         errors.append("合并章节须在写作计划中记录理由")
     expected = ["摘要"] + [row["heading"] for row in structure] + ["参考文献"]
     actual = list(sections)
     if actual[:len(expected)] != expected or any(not h.startswith("附录") for h in actual[len(expected):]):
-        errors.append("标题顺序与计划不符，须有摘要、六项正文任务和参考文献；附录置于文末")
+        errors.append("标题顺序与计划不符，须有摘要、计划中的正文任务和参考文献；附录置于文末")
     abstract = sections.get("摘要", "")
     keywords = re.search(r"(?m)^\s*(?:\*\*)?关键词(?:\*\*)?[：:](?:\*\*)?\s*(.+)$", abstract)
     if not keywords or not 4 <= len([k for k in re.split(r"[；;、，,]", keywords[1]) if k.strip()]) <= 6:

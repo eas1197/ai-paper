@@ -1,6 +1,6 @@
 """Track a theoretical framework and the evidence used to test it."""
 
-from collect_common import digest
+from collect_common import digest, sha
 
 FRAMEWORK_CONTEXT = ("core_question", "core_concept", "meaning", "choice", "nearest_study",
                      "existing_explanation", "limitation", "proposed_increment", "integration")
@@ -27,6 +27,50 @@ def validate_framework(framework):
             raise ValueError("Duplicate framework dimension")
         ids[identifier] = dimension
     return ids
+
+
+def validate_theory_basis(framework, literature, theories, *, work):
+    """Check the evidence contract before directed collection."""
+    validate_framework(framework)
+    readings = framework.get("core_readings")
+    if not isinstance(readings, dict) or not readings:
+        raise ValueError("Document core readings before directed collection")
+    known = {row["article_id"] for row in literature["rows"]}
+    for key, note in readings.items():
+        if key not in known:
+            raise ValueError("Core reading must identify a verified article")
+        require_text(note, ("question", "explanation", "finding", "conditions", "boundary",
+                            "theoretical_relationship", "use"))
+        claims = note.get("claims")
+        if not isinstance(claims, list) or not claims or any(not isinstance(claim, dict) for claim in claims):
+            raise ValueError("A core reading must include evidence-backed claims")
+        for claim in claims:
+            require_text(claim, ("claim", "locator"))
+            if claim.get("kind") not in {"source", "empirical_finding", "synthesis", "inference"}:
+                raise ValueError("Distinguish source claims, synthesis and inference")
+            if claim.get("requires_fulltext") and claim.get("reading") != "relevant_body":
+                raise ValueError("A fulltext-dependent claim remains pending")
+            if claim.get("reading") == "relevant_body":
+                evidence = claim.get("body_evidence")
+                if not isinstance(evidence, dict) or evidence.get("article_id") != key:
+                    raise ValueError("Relevant body reading requires an article-bound evidence receipt")
+                require_text(evidence, ("snapshot", "sha256", "excerpt", "locator", "source_url"))
+                snapshot = (work / evidence["snapshot"]).resolve()
+                if (not snapshot.is_relative_to(work.resolve()) or not snapshot.is_file()
+                        or evidence["locator"] != claim["locator"] or not evidence["source_url"].startswith("https://")
+                        or sha(snapshot) != evidence["sha256"]
+                        or evidence["excerpt"] not in snapshot.read_text(encoding="utf-8-sig")):
+                    raise ValueError("Relevant body snapshot or locator does not match the reading receipt")
+    from writing_plan import progressive_review
+    progressive_review(dict(framework, plan_contract="progressive_v2"),
+                       {key: {"kind": "literature"} for key in readings})
+    known = set(readings) | {row.get("theory_id") or row.get("id") or ('T_' + digest(row)[:20])
+                             for row in theories}
+    for dimension in framework["dimensions"]:
+        require_text(dimension, ("conditions", "intermediate_reasoning", "observable", "counterevidence"))
+        sources = set(dimension["theory_source_ids"])
+        if not sources or not sources <= known or any(key in dimension for key in ("finding", "conclusion", "result")):
+            raise ValueError("Anticipate observations from theory and leave findings to the matrix")
 
 
 def analysis_matrix(framework, receipt, findings):

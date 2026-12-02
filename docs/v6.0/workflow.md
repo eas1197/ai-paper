@@ -1,47 +1,40 @@
-# 6.0C 工作手册
+# 6.0C 正式候选运行手册
 
-统一入口为仓库根目录 `socioweave.py`；6.0C 使用现行 v009 研究引擎和 V14/V15 写作链，不增加平行控制器。
+正式候选 B/light 初查 5 篇、补查 35 篇。国内题默认初查中文 3 篇、英文 2 篇，补查中文 22 篇、英文 13 篇。国际或跨国议题可在初始化时用 `--literature-allocation allocation.json` 提供分配和学术理由。跨阶段去重。实验模式使用 `--mode dev`，初查和补查各 5 篇，完整实验论文可在初始化时加 `--full-paper`。
 
-| 阶段 | 交付与门禁 |
-| --- | --- |
-| 现实观察与选题孵化 | 可定位的真实线索、事件比较、独立反诘；定量与定性分轨；核心问题与具体设计分开 |
-| 文献初查与补查 | 原九刊真实来源核验、去重与理论对话；实验规模 5+5，正式候选按现行配置 |
-| 6.0C 轻审 | 一次独立三问审查：值得研究、材料可行、结论边界；保留真实报告与凭证 |
-| S08 | 只有原门禁通过才冻结问题、方法、设计及证据 |
-| 定量 / 定性 | 定量按既有 06/v004 统计契约；定性由 06/v005 采集、构造经验矩阵、独立复审 |
-| 写作 | V15 规划、V14 接收已验收分析成果；语言库、主张证据、正文检查与独立复核 |
-| 交付 | 只有满足实际门禁才导出正式合同允许的成果；候选、实验、正式状态分开 |
+以下命令展示正式接口。运行时以 `prepare` 返回的阶段、凭证要求和 `next_track` 为准。批次与报告由实际检索或独立审查产生。
 
-## 运行方式
-
-离线体验请使用 README 中的 demo。真实运行需实际模型与联网取证权限，以下命令展示接口顺序，报告和批次文件必须来自真实执行，不能直接用示例文件冒充证据。
-
-```bash
-python socioweave.py topic init edu_study_001 --mode dev --research-route B --review-policy light --theme "教育与阶层" --full-paper
-python socioweave.py topic prepare edu_study_001
-python socioweave.py topic research edu_study_001 --report research_packet.json
-python socioweave.py topic initial edu_study_001 --external-batch initial_batch.json
-python socioweave.py topic supplemental edu_study_001 --external-batch supp_batch.json
-python socioweave.py topic prepare edu_study_001
-python socioweave.py topic review edu_study_001 --report light_review.json
-python socioweave.py topic status edu_study_001
-# 只有状态允许时：
-python socioweave.py topic s08 edu_study_001
+```powershell
+python socioweave.py topic init study_001 --mode formal --research-route B --review-policy light --theme "研究议题"
+python socioweave.py topic prepare study_001 --mode formal
+python socioweave.py topic research study_001 --mode formal --report research_packet.json
+python socioweave.py topic initial study_001 --mode formal --external-batch initial_batch.json
+python socioweave.py topic review study_001 --mode formal --report preliminary_review.json
+python socioweave.py topic review study_001 --mode formal --report design_review.json
+python socioweave.py topic supplemental study_001 --mode formal --external-batch supplemental_batch.json
+python socioweave.py topic review study_001 --mode formal --report final_review.json
+python socioweave.py topic status study_001 --mode formal
+python socioweave.py topic s08 study_001 --mode formal
 ```
 
-外部快照批次需遵循 `external_snapshot_v1` 契约；Codex 原生路径仍由原入口支持。独立调用记录不能由同一生产会话自报替代。
+每份审查前重新运行 `prepare`。外部文献批次使用 `external_snapshot_v1`，从同阶段第二批起加 `--resume`。独立审查凭证绑定当前请求、响应及文件哈希。终审判断学术价值、材料可行性与结论边界，并满足标准社会学门禁。只有状态达到 `s08_ready` 才执行冻结。材料待核或检索缺额时，保留原运行、批次与检查点。
 
-定性与定量各自保留原输入合同，参考对应命令帮助：
+## 冻结后的定性链
 
-```bash
-python socioweave.py qual --help
-python socioweave.py plan --help
-python socioweave.py write --help
-python socioweave.py validate validate
+设计审查前按材料接口取得初步可行性证据。S08 后核对理论来源与竞争解释，取得独立理论审查凭证，再按框架定向采集。V15 方案独审通过后进入 V14，按章起草、审查与程序合成，完成全文复核后导出。每阶段沿用同一运行 ID。
+
+```powershell
+$run = '00_项目控制/v009_第9版/runs_candidate/study_001'
+python socioweave.py qual --run $run --attempt attempt_001 --conversion conversion.json --framework framework.json --theory-review REVIEW_DIR
+python socioweave.py qual --run $run --attempt attempt_001 --matrix findings.json
+python '00_项目控制/v009_第9版/tools/resume_writing.py' study_001 --mode formal --attempt attempt_001
+python socioweave.py write status --s08-run $run
+python socioweave.py write prepare --s08-run $run
+python socioweave.py write run --s08-run $run
+python socioweave.py write validate --attempt ATTEMPT_PATH
+python socioweave.py write export --attempt ATTEMPT_PATH
 ```
 
-- `materials_pending`：继续核实材料或依原规则转换情境；不跳过冻结。
-- 预算、返修次数、审查状态及证据哈希须保留；技术测试不等同学术放行。
-- 公开数据须合法取得；不发布账号、私有材料及原始个案日志。
+写作状态允许时才启动草稿或导出。`ATTEMPT_PATH` 使用本次写作输出的实际路径。理论修订需要重新独审并按新有效版本接续。定量分支沿用 [06 定量分析契约](../../06_数据方法与分析/v004_第4版/模块说明.md)，真实定量交接仍待验收。
 
-[实测状态](README.md)
+[离线验收与案例状态](README.md)

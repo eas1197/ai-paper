@@ -1,6 +1,18 @@
-# 6.0C 评委验收与实际案例
+# AI Paper 6.0C 版本与验收说明
 
-本文是面向评审的当前状态摘要；历史运行原件留在开发工作区及备份分支。以下状态不替代独立科研验收。
+2026-11-30 交付。实现取自开发分支 e5ec229，替换原交付 7040488。
+
+## 同实例端到端离线验收
+
+正式候选 B/light 在同一合成运行中走通现实探索、独立反诘、初查 5 篇、学术初审和设计审查、补查 35 篇、终审、S08 冻结、理论预审、定向采集与经验矩阵、V15 递进规划、V14 分章起草与复核、合成及导出。测试覆盖分章中断后的恢复，合成运行的 `formal_eligible` 保持为 `false`。
+
+从仓库根目录运行 `python -B socioweave.py demo` 重放核心测试，运行 `python -B socioweave.py validate validate` 校验项目框架及 33 张契约表。真实资料、模型独立评审与科研质量仍待验收。
+
+本版回归共 117 项通过、1 项跳过，覆盖 v009 总控、V14/V15 写作、定性与定量 06、05 研究问题及原生文献接口。框架校验通过。
+
+- [上一轮交付备份](https://github.com/eas1197/ai-paper/tree/ai-paper-6.0-delivery-backup-7040488)
+- [开发任务书、日志与模拟产物备份](https://github.com/eas1197/ai-paper/tree/ai-paper-6.0c-development-archive-e5ec229/docs/v6.0)
+- [正式运行手册](workflow.md)
 
 ## 2026-11-29 教育实测
 
@@ -17,11 +29,3 @@
 
 - S08 文件 SHA-256：344862fcb5125f49aacec01d4786b90bc52154fedf4d5ab141e6b149eb999744。
 - Word 文件 SHA-256：89cc02c5cfa2589ce13aaef57bac347336e127e80bbc436ea0c44626c2644389。
-
-## 评委可运行的验证
-
-`python socioweave.py demo` 展示核心门禁和离线回归；`python socioweave.py validate validate` 校验注册框架，而非科研结果。
-
-2026-11-29 清理后的隔离检出验收：核心 38 项、V14 22 项（21 通过、1 跳过）、V15 2 项、定性 06 2 项、原生文献 3 项、05 研究问题 20 项、定量 06 19 项；合计 105 通过、1 跳过。TRACE 框架校验有效，33 张表，未执行真实研究门禁。历史版本、旧试跑及报告已归档；保留 TRACE 实际引用的旧模板和资源的原始字节。
-
-[工作手册](workflow.md) · [完整旧版备份](https://github.com/eas1197/ai-paper/tree/archive/main-before-review-cleanup-20261129) · [开发历史](https://github.com/eas1197/ai-paper/tree/archive/dev-history-20261129)

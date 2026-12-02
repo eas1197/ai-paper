@@ -77,6 +77,22 @@ def verified_run(path):
     return manifest
 
 
+def research_run(path):
+    """Verify the staged candidate budget without granting experimental or production status."""
+    work = Path(path).resolve()
+    candidate_root = CONTROL.parent / "v009_第9版/runs_candidate"
+    if work.parent != candidate_root.resolve():
+        return verified_run(work)
+    manifest = load(work / "run_manifest.json")
+    state = load(work / "staged_topic.json")
+    if (state["mode"] != "formal" or manifest["run_mode"] != "formal"
+            or manifest["scope"] != "formal_candidate" or manifest["formal_eligible"] is not False
+            or work.name != state["run_id"] or work.name != manifest["run_id"]
+            or digest(manifest["workload"]) != manifest["workload_sha256"]):
+        raise ValueError("Invalid or changed formal candidate contract")
+    return manifest
+
+
 def enforce(work, module, requested):
     """Check a planned workload before executing any expensive operation."""
     manifest = verified_run(work)

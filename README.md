@@ -11,6 +11,12 @@
 
 ---
 
+## AI Paper 6.0C 交付版
+
+正式候选采用 B 路线和 light 审查，初查 5 篇、补查 35 篇。同一运行已完成从现实探索到论文导出的定性端到端离线验收。真实科研质量仍待验收。
+
+[版本与验收说明](docs/v6.0/README.md) · [运行手册](docs/v6.0/workflow.md)
+
 ## 核心功能模块
 
 1. **期刊库与学术范式学习**（`01_投稿期刊库` / `02_文章结构学习` / `03_学术语言学习`）
@@ -29,18 +35,61 @@
 ## 系统架构
 
 ```mermaid
-flowchart LR
-    A[期刊结构与学术语言底座<br/>01–03 模块] --> B[自主选题与研究设计<br/>00 / 04 / 05 模块]
-    B --> C[文献与现实资料采集<br/>04 / 11 模块]
-    C --> D{方法分流<br/>06 模块}
-    D -->|定量实证| E1[微观调查数据统计分析]
-    D -->|质性研究| E2[定性材料编码与证据矩阵]
-    E1 --> F[论文自动起草与复核<br/>07 / 08 模块]
-    E2 --> F
-    F --> G[规范论文成稿 DOCX<br/>& 期刊投稿适配 09 模块]
+flowchart TD
+    BASE["公共知识底座 01–03｜期刊库、文章结构、学术语言"]
+    A["现实探索、独立反诘与自主选题 00 / 05"]
+    B["初查 5 篇 04 / 11"]
+    B2["补查 35 篇并跨批去重"]
+    C2{"终审：独立轻审与标准社会学门禁"}
+    C{"学术初审与材料可行性审查"}
+    D["S08 研究设计冻结"]
+    R["补证、返修或保留待研究"]
+    E{"06 研究方法分流"}
+    Q["定量研究｜数据处理、统计建模、稳健性分析"]
+    T["定性研究｜理论预审、定向采集、经验矩阵独审"]
+    W["07 V15 递进规划独审与 V14 逐章起草、程序合成"]
+    V{"独立质量复核"}
+    S["08 多稿评审与优选（可选）"]
+    F["论文交付｜规范文稿、证据台账与 DOCX"]
+    P["09 期刊投稿适配（可选）"]
+
+    BASE -.研究范式.-> A
+    A --> B --> C
+    C -->|通过| B2 --> C2
+    C2 -->|通过| D --> E
+    C2 -->|待核或返修| R
+    C -->|待核或返修| R
+    R -.继续深化.-> B
+    E -->|定量| Q
+    E -->|定性| T
+    Q --> W
+    T --> W
+    BASE -.结构与语言规则.-> W
+    W --> V
+    V -->|修改| W
+    V -->|单稿通过| F
+    V -->|多稿模式| S --> F
+    F -.按需启用.-> P
+
+    classDef resource fill:#ede9fe,stroke:#8b5cf6,color:#312e81
+    classDef research fill:#e0f2fe,stroke:#0284c7,color:#0c4a6e
+    classDef gate fill:#fef3c7,stroke:#d97706,color:#78350f
+    classDef analysis fill:#dcfce7,stroke:#16a34a,color:#14532d
+    classDef writing fill:#e0e7ff,stroke:#6366f1,color:#312e81
+    classDef delivery fill:#d1fae5,stroke:#059669,color:#064e3b
+    classDef optional fill:#f1f5f9,stroke:#94a3b8,color:#334155,stroke-dasharray:5 3
+
+    class BASE resource
+    class A,B,B2,D research
+    class C,C2,E,V gate
+    class Q,T analysis
+    class W writing
+    class F delivery
+    class R,S,P optional
 ```
 
-全流程由 `00_项目控制` 统一调度，通过 `10_共享证据与契约` 中的 33 张标准数据契约表连接上下游阶段，支持断点续跑与结果复现。
+**架构原则：** 01–03 模块构成可反复复用的公共知识底座；每篇研究独立完成选题、文献、设计与分析。6.0C 是冻结前的可选轻审策略，S08 之后进入相应研究方法和 V14/V15 写作流程。全流程由 00 项目控制统一调度，10 共享证据与契约提供 33 张标准数据契约表及 SHA-256 证据追踪；12 参考项目与迁移提供配套支持。未通过门禁的研究不强行进入论文交付。
+
 
 ---
 
@@ -58,7 +107,22 @@ flowchart LR
 
 ## 快速上手
 
-克隆仓库后，无需配置 API 密钥即可在本地直接运行演示与校验：
+### AI 运行环境（真实研究必需）
+
+本项目是 **AI 驱动的科研工作流**，不是脱离大模型即可自动写作的传统程序。Python 负责调度、证据核验、状态管理、研究契约及写作门禁；AI 负责现实观察、理论思考、文献研读、分析、论文起草和独立学术审查。
+
+| 使用场景 | 是否需要 AI | 环境要求 |
+| --- | --- | --- |
+| 离线演示与测试 | 否 | Python 3.10+，内置测试样例 |
+| 真实研究与论文写作 | 是 | 能联网检索的 AI 执行环境和独立审查调用 |
+
+**推荐实际使用方式：Codex CLI。** 安装并使用已有 ChatGPT 账号登录 Codex，在 Codex 中打开本仓库，由 AI 按[研究运行手册](docs/v6.0/workflow.md)执行各阶段，程序接收并核验实际搜索与审查凭证。现有 Codex 原生路径可使用 ChatGPT 登录，无需另行配置付费 API 密钥；模型调用仍受账号权益、额度及网络环境约束。
+
+也支持通过现有外部提供方契约导入可追溯的检索快照和独立智能体回执，但须由真实 AI 执行并提供合法来源、完整凭证；不能用测试夹具代替研究。
+
+### 离线快速体验
+
+以下命令无需 AI、无需联网或 API 密钥，仅用于展示核心功能和验证软件契约：
 
 ```bash
 git clone https://github.com/eas1197/ai-paper.git
@@ -68,7 +132,7 @@ cd ai-paper
 python socioweave.py demo
 
 # 2. 校验全部 13 个模块与 33 张标准数据契约表
-python socioweave.py validate
+python socioweave.py validate validate
 
 # 3. 统计项目代码规模与静态检查
 python socioweave.py audit
@@ -77,17 +141,26 @@ python socioweave.py audit
 python socioweave.py incubate --topic "教育与阶层" --paradigm quant
 ```
 
-### 全流程调度命令示例
+### 两种研究运行模式
+
+系统按研究运行模式设置文献检索规模，均沿用相同的证据真实性、相关性与去重要求。
+
+| 模式 | 启动参数 | 文献初查 | 文献补查 | 合并去重目标 |
+| --- | --- | ---: | ---: | ---: |
+| 实验模式 | `--mode dev`（默认） | 5 篇 | 5 篇 | 10 篇 |
+| 正式候选模式 | `--mode formal` | 5 篇 | 35 篇 | 40 篇 |
+
+实验模式用于快速验证研究流程；正式候选模式用于正式规模的文献核验与研究设计。35 篇是补查目标，不包含此前已通过核验的 5 篇初查文献。数量达标不等于学术审查通过。
 
 ```bash
-# 初始化一项新研究并按阶段推进选题、文献资料采集、评审与研究设计定稿
-python socioweave.py topic init edu_study_001 --mode dev --research-route B --review-policy light --theme "教育与阶层"
-python socioweave.py topic prepare edu_study_001
-python socioweave.py topic research edu_study_001 --report research_packet.json
-python socioweave.py topic initial edu_study_001 --external-batch initial_batch.json
-python socioweave.py topic supplemental edu_study_001 --external-batch supp_batch.json
-python socioweave.py topic review edu_study_001 --report review.json
+# 实验模式（5+5）：可显式要求完整实验论文
+python socioweave.py topic init demo_001 --mode dev --research-route B --review-policy light --theme "教育与阶层" --full-paper
+
+# 正式候选模式（5+35）
+python socioweave.py topic init formal_001 --mode formal --research-route B --review-policy light --theme "教育与阶层"
 ```
+
+正式候选运行的后续 topic 命令也须指定 `--mode formal`。注意：`--full-paper` 仅用于实验模式，不会自动提高文献数量。中文七刊与英文两刊分别记账。初查中文 3 篇、英文 2 篇，正式补查中文 22 篇、英文 13 篇，实验补查中文 3 篇、英文 2 篇。正式 6.0C 以 B/light 启动，终审同时执行标准社会学门禁。完整阶段命令、凭证要求和恢复入口见[运行手册](docs/v6.0/workflow.md)。
 
 ### Python 模块调用示例
 
@@ -145,8 +218,8 @@ print(ranked["recommended_primary"]["research_question"])
 
 ## 实践案例
 
-1. **《谁决定了下班时刻？》**（都市通勤与职场时间边界研究）：跑完从选题孵化、文献与公开案例资料搜集、定性分析、论文自动起草、多轮审校返修到规范 Word 成稿导出的全流程。
-2. **《教育与阶层：统一晚自习与校外补习差距》**（教育不平等实证研究）：跑完选题构建、10 篇国际社会学顶刊（ASR/AJS）文献检索整理与研究设计评审流程。
+1. **《谁决定了下班时刻？》**已导出 Word，独立复审要求返修。
+2. **《教育与阶层：统一晚自习与校外补习差距》**完成实验规模文献初查与补查，材料仍待核实。两例的证据定位见[版本与验收说明](docs/v6.0/README.md)。
 
 ---
 

@@ -20,7 +20,7 @@ from topic32 import TASKS, check as check_topic_reasoning
 REGISTRY = registry()
 from abstract_acquisition import job_lock
 from codex_literature import (EXTERNAL_ENGINE, collect, evidence, external_batch, group,
-                              receive_external, url_event)
+                              next_track, receive_external, track_counts, url_event)
 from provider_receipts import contained, external_receipt
 from collect_common import digest, load, normalize, sha, write
 from native_receiving import receive
@@ -83,12 +83,26 @@ def route(history, outcome):
     raise ValueError("Unknown outcome")
 
 
-def init(run_id, mode, theme, *, full_paper=False, research_route="A", review_policy="standard"):
-    if research_route not in {"A", "B"} or (research_route == "B" and mode != "dev"):
-        raise ValueError("6.0B is an experimental research route")
+def init(run_id, mode, theme, *, full_paper=False, research_route="A", review_policy="standard", allocation=None):
+    if mode not in {"dev", "formal"}:
+        raise ValueError("Invalid research mode")
+    if allocation is not None:
+        if (not isinstance(allocation, dict) or set(allocation) != {"reason", "initial", "supplemental"}
+                or not isinstance(allocation["reason"], str) or not allocation["reason"].strip()):
+            raise ValueError("Explain the international or comparative allocation")
+        for phase, total in POLICY[mode].items():
+            split = allocation[phase]
+            if (not isinstance(split, dict) or set(split) != {"zh", "en"}
+                    or any(type(n) is not int or n < 0 for n in split.values())
+                    or sum(split.values()) != total):
+                raise ValueError(f"Preserve the {phase} total while allocating the two tracks")
+    if full_paper and mode != "dev":
+        raise ValueError("Use the formal candidate writing entry")
+    if research_route not in {"A", "B"}:
+        raise ValueError("Invalid research route")
     if review_policy not in {"standard", "light"} or (
-            review_policy == "light" and (mode, research_route) != ("dev", "B")):
-        raise ValueError("Light review requires a new dev 6.0B run")
+            review_policy == "light" and research_route != "B"):
+        raise ValueError("Light review requires a new 6.0B run")
     if mode == "dev":
         work = run_mode.start(run_id, theme, full_paper=full_paper)
         manifest = run_mode.verified_run(work)
@@ -100,19 +114,32 @@ def init(run_id, mode, theme, *, full_paper=False, research_route="A", review_po
             raise ValueError("Invalid run ID")
         work = VERSION / "runs_candidate" / run_id
         work.mkdir(parents=True, exist_ok=False)
+        workload = {"11": {"max_batches": 3, "native_search_actions": 24, "timeout_seconds": 720},
+                    "07": {"revisions": 2}}
+        manifest = {
+            "run_id": run_id, "theme": theme, "run_mode": "formal", "scope": "formal_candidate",
+            "formal_eligible": False, "workload": workload, "workload_sha256": run_mode.digest(workload),
+        }
+        write(work / "run_manifest.json", manifest)
     state = {"run_id": run_id, "mode": mode, "theme": theme, "review_policy": review_policy,
           "policy_sha256": digest(POLICY), "history": [], "status": "reality", "formal_eligible": False,
           "reality_first": True, "method_paths": True, "qual_search_receipts": True,
-          "explanation_first": True, "issue_search": True, "topic_reasoning_required": True}
+          "explanation_first": True, "issue_search": True, "topic_reasoning_required": True, "literature_tracks": True}
+    if allocation is not None:
+        state["literature_allocation"] = allocation
+        manifest["literature_allocation_sha256"] = run_mode.digest(allocation)
+        write(work / "run_manifest.json", manifest)
     if research_route == "B":
         state.update(research_route="B", status="research_exploration")
     if review_policy == "light":
+        if mode == "dev":
+            state["firsthand_observation"] = manifest["firsthand_observation"] = True
+            state["candidate_screening"] = manifest["candidate_screening"] = True
+            state["field_selection"] = manifest["field_selection"] = True
         manifest["staged_review_policy"] = {"review_policy": "light", "research_route": "B"}
         write(work / "run_manifest.json", manifest)
     write(work / "staged_topic.json", state)
     return work
-        state["firsthand_observation"] = manifest["firsthand_observation"] = True
-        state["candidate_screening"] = manifest["candidate_screening"] = True
 
 
 def light_review(work, state, manifest=None):
@@ -120,16 +147,17 @@ def light_review(work, state, manifest=None):
     if policy not in {"standard", "light"}:
         raise ValueError("Unknown staged review policy")
     if policy == "light":
-        if (state.get("mode"), state.get("research_route"), state.get("run_id")) != ("dev", "B", work.name):
-            raise ValueError("Light review requires its original dev 6.0B run")
-        manifest = manifest if manifest is not None else run_mode.verified_run(work)
+        if (state.get("research_route"), state.get("run_id")) != ("B", work.name):
+            raise ValueError("Light review requires its original 6.0B run")
+        manifest = manifest if manifest is not None else run_mode.research_run(work)
         if (manifest.get("staged_review_policy") != {"review_policy": "light", "research_route": "B"}
+                or state.get("firsthand_observation") != manifest.get("firsthand_observation")
+                or state.get("candidate_screening") != manifest.get("candidate_screening")
+                or state.get("field_selection") != manifest.get("field_selection")
                 or state.get("policy_sha256") != digest(POLICY) or state.get("theme") != manifest.get("theme")):
             raise ValueError("Staged review policy changed")
         return True
     if manifest and "staged_review_policy" in manifest:
-                or state.get("firsthand_observation") != manifest.get("firsthand_observation")
-                or state.get("candidate_screening") != manifest.get("candidate_screening")
         raise ValueError("Staged review policy changed")
     return False
 
@@ -201,6 +229,13 @@ def theories(folder, state):
     return accepted
 
 
+def track_allocation(state, phase):
+    configured = state.get("literature_allocation")
+    if configured is not None:
+        return configured[phase]
+    return {"zh": 22, "en": 13} if POLICY[state["mode"]][phase] == 35 else {"zh": 3, "en": 2}
+
+
 def search(work, state, phase, resume, *, budget_migration=None, external=None):
     allowed = "initial" if phase == "initial" else "supplemental"
     if state["status"] != allowed:
@@ -240,6 +275,14 @@ def search(work, state, phase, resume, *, budget_migration=None, external=None):
               "journals": journals, "max_batches": budget.get("max_batches", 3),
               "timeout_seconds": budget.get("timeout_seconds", 720),
               "excluded_titles": [row["title"] for row in initial["rows"]] if initial else []}
+    if state.get("literature_tracks"):
+        allocation = track_allocation(state, phase)
+        english = POLICY["journals"][-2:]
+        config["tracks"] = {
+            "zh": {"journals": POLICY["journals"][:-2], "target": allocation["zh"]},
+            "en": {"journals": english, "target": allocation["en"]},
+        }
+        config["max_batches"] = 6
     if plan:
         config["search_guidance"] = {
             **plan, "candidate_question": load(work / "explanation_exchange.json")["candidate_question"],
@@ -267,45 +310,54 @@ def search(work, state, phase, resume, *, budget_migration=None, external=None):
         initial, original = receipt(first, journals)
         if digest(initial) != state["initial_sha256"]:
             raise ValueError("Initial evidence changed after review")
-        ids = {row["observation_id"] for paper in initial["rows"][:POLICY[state["mode"]]["initial"]]
+        selected = initial["rows"][:POLICY[state["mode"]]["initial"]]
+        if state.get("literature_tracks"):
+            selected = initial["rows"]
+        ids = {row["observation_id"] for paper in selected
                for row in paper["provenance"]}
         original_rows = [row for row in original["observations"] if row["observation_id"] in ids]
     bundle = collect(config, folder, VERSION / "search_prompt.txt", SCHEMA, resume=resume,
                      budget_migration=budget_migration, external=external,
-                     initial_observations=original_rows if config.get("topic_batch_budget") else ())
+                     initial_observations=original_rows if config.get("topic_batch_budget") or config.get("tracks") else ())
     matrix, checkpoint = receipt(folder, journals)
     if plan:
         write(folder / "journal_tiers.json", {
             "core_nine": [row["article_id"] for row in matrix["rows"] if row["journal"] in POLICY["journals"]],
             "specialist": [row["article_id"] for row in matrix["rows"] if row["journal"] not in POLICY["journals"]],
         })
+    tracks = track_counts(config, checkpoint["observations"], original_rows)
+    complete = all(row["deficit"] == 0 for row in tracks.values())
+    if tracks:
+        write(folder / "language_tracks.json", tracks)
     if phase == "initial":
         theory_rows = theories(folder, checkpoint)
         write(folder / "theories.json", theory_rows)
         count = matrix["verified_rows"]
-        ready = count >= limit and bool(theory_rows)
+        ready = complete and count >= limit and bool(theory_rows)
     else:
         # Two independent collectors reuse batch names; scope these IDs before cross-stage merging.
         scoped = [dict(row, observation_id="supplemental:" + row["observation_id"])
                   for row in checkpoint["observations"]]
         merged, conflicts = group([*original_rows, *scoped])
         count = len(merged)
-        ready = count >= sum(POLICY[state["mode"]].values())
+        ready = complete and count >= sum(POLICY[state["mode"]].values())
         if ready and bundle["status"] != "experimental_budget_exceeded":
             write(work / "merged_literature.json", {"rows": merged, "conflicts": conflicts,
                   "initial_sha256": digest(initial), "supplemental_sha256": digest(matrix)})
     if ready and bundle["status"] != "experimental_budget_exceeded":
-        if light:
+        if light or tracks:
             state[f"{phase}_receipt_sha256"] = literature_receipt_hash(work, phase)
+        if light:
             if phase == "initial":
-                state.update(initial_sha256=digest(matrix), status="supplemental",
+                state.update(initial_sha256=digest(matrix),
+                             status="preliminary_review" if state["mode"] == "formal" else "supplemental",
                              question=load(work / "explanation_exchange.json")["candidate_question"])
             else:
                 state.update(merged_sha256=digest(load(work / "merged_literature.json")), status="final_review")
         else:
             state["status"] = "preliminary_review" if phase == "initial" else "final_review"
     state["latest_search"] = {"phase": phase, "verified_count": count,
-                              "collection_sha256": matrix["collection_sha256"]}
+                              "collection_sha256": matrix["collection_sha256"], "tracks": tracks}
     return {"phase": phase, "count": count, "status": state["status"], "collection_status": bundle["status"]}
 
 
@@ -388,7 +440,12 @@ def advance(work, state):
     if (phase == "supplemental" and assessed.get("phase") == phase
             and assessed.get("collection_sha256") == catalog["collection_sha256"]):
         count = assessed["verified_count"] - POLICY[state["mode"]]["initial"]
+    tracks = assessed.get("tracks", {}) if assessed.get("collection_sha256") == catalog["collection_sha256"] else {}
+    if tracks:
+        count = config["target"] - sum(row["deficit"] for row in tracks.values())
     decision = literature_next(checkpoint, max(0, count), config["target"])
+    if tracks:
+        decision["tracks"] = tracks
     decision.update(phase=phase, origin="controller", collection_id=result["collection_id"],
                     collection_sha256=catalog["collection_sha256"],
                     checkpoint_sha256=digest(checkpoint))
@@ -484,6 +541,17 @@ def validate_light_report(report):
     worth = assessment["worth_writing"]
     if report["outcome"] == "increment" and worth.get("basis") not in {"overlap", "substantive"}:
         raise ValueError("Specify the verified basis of an increment rejection")
+    if worth.get("basis") == "overlap":
+        neighbors = worth.get("neighbors")
+        if not isinstance(neighbors, list) or not neighbors or any(
+                not isinstance(row, dict) or row.get("reading") not in {"fulltext", "relevant_body"}
+                or not all(nonempty_text(row.get(key)) for key in ("url", "locator", "claim", "scope"))
+                or not row["url"].startswith("https://") for row in neighbors):
+            raise ValueError("A definitive overlap judgment requires verified near-neighbor text")
+    if not isinstance(report.get("method_assessment"), dict):
+        raise ValueError("A method assessment is required")
+
+
 def validate_question_origin(report, events):
     origin = report.get("light_review", {}).get("question_origin")
     if (not isinstance(origin, dict) or origin.get("verdict") not in
@@ -499,17 +567,6 @@ def validate_question_origin(report, events):
         raise ValueError("Revise the question before accepting its academic value")
 
 
-    if worth.get("basis") == "overlap":
-        neighbors = worth.get("neighbors")
-        if not isinstance(neighbors, list) or not neighbors or any(
-                not isinstance(row, dict) or row.get("reading") not in {"fulltext", "relevant_body"}
-                or not all(nonempty_text(row.get(key)) for key in ("url", "locator", "claim", "scope"))
-                or not row["url"].startswith("https://") for row in neighbors):
-            raise ValueError("A definitive overlap judgment requires verified near-neighbor text")
-    if not isinstance(report.get("method_assessment"), dict):
-        raise ValueError("A method assessment is required")
-
-
 def verify_light_material(work, path, decision):
     from qual_materials import read_materials
 
@@ -518,10 +575,12 @@ def verify_light_material(work, path, decision):
     folder = work.resolve() / "qualitative" / decision["search_attempt"]
     if folder.resolve() != folder:
         raise ValueError(f"{path}: search attempt must belong to this run")
-    for name in ("material_receipt.json", "conversion.json", "events.jsonl", "response.json"):
-        contained(folder, name)
+    contained(folder, "material_receipt.json")
     receipt = load(folder / "material_receipt.json")
-    budget = run_mode.verified_run(work)["workload"]["11"]["native_search_actions"]
+    events_name = "external_materials.json" if receipt.get("engine") == EXTERNAL_ENGINE else "events.jsonl"
+    for name in ("conversion.json", events_name, "response.json"):
+        contained(folder, name)
+    budget = run_mode.research_run(work)["workload"]["11"]["native_search_actions"]
     replay = read_materials(folder, budget)
     if (receipt.get("formal_eligible") is not False
             or receipt.get("material_kind") != "qualitative_empirical"
@@ -537,20 +596,52 @@ def verify_review_materials(work, report, *, light):
             verify_light_material(work, path, decision)
 
 
+def verified_topic_review_files(work, report, expected_request=None):
+    reference = report.get("provider_receipt")
+    if not isinstance(reference, dict) or not nonempty_text(reference.get("path")):
+        raise ValueError("Formal topic review requires its independent provider receipt")
+    receipt = contained(work, reference["path"])
+    if receipt.name != "provider_receipt.json" or sha(receipt) != reference.get("sha256"):
+        raise ValueError("Formal topic review receipt changed")
+    invocation, request, response = external_receipt(receipt.parent, "topic_review")
+    task = load(request)
+    if (request.name != "request.json" or task.get("evidence_sha256") != report.get("evidence_sha256")
+            or expected_request is not None and digest(task) != digest(expected_request)
+            or invocation["invocation_id"] != report.get("invocation_id")
+            or invocation["model"] != report.get("model")
+            or load(response) != {key: value for key, value in report.items() if key != "provider_receipt"}):
+        raise ValueError("Formal topic review request, report or invocation changed")
+    return receipt, request, response
+
+
 def review(work, state, report):
     if state["status"] not in {"preliminary_review", "design_review", "final_review", "materials_pending", *ACADEMIC.values()}:
         raise ValueError("No academic review is due")
     final = state["status"] == "final_review" or state.get("review_phase") == "final"
     light = light_review(work, state)
     if light:
-        if not final or report.get("outcome") == "academic_pass":
-            raise ValueError("Light review is only due after supplemental search")
-        validate_light_report(report)
-        if report["invocation_id"] == load(work / "explanation_exchange.json").get("research_actor"):
-            raise ValueError("Light review requires a separate invocation from the researcher")
+        if not final and state["mode"] != "formal":
+            raise ValueError("Experimental light review is only due after supplemental search")
+        if final:
+            validate_light_report(report)
+        if final and state.get("firsthand_observation"):
+            packet = load_research(work, state)
+            event_packet = packet["event_packet"]
+            validate_question_origin(report, firsthand_events(
+                packet["reality"], compare_events(event_packet), event_packet["sources"]))
+        exchange = load(work / "explanation_exchange.json")
+        if report.get("invocation_id") in {exchange.get("research_actor"), exchange.get("critical_actor")}:
+            raise ValueError("Light review requires a separate invocation from the researcher and challenger")
+        if state["mode"] == "formal" and state["status"] == "preliminary_review" and report.get("outcome") == "pass":
+            raise ValueError("Formal initial review must precede the design review")
+    strict = not light or state["mode"] == "formal"
+    external_topic_review = light and state["mode"] == "formal"
+    if external_topic_review:
+        verified_topic_review_files(work, report, prepare(work, state))
     source = work / ("merged_literature.json" if final else "initial/literature_matrix.json")
     theory = work / "initial/theories.json"
-    if ((not light and (report.get("model") != "gpt-6.2-sol" or not report.get("reason")))
+    if ((strict and ((not external_topic_review and report.get("model") != "gpt-6.2-sol")
+                     or not nonempty_text(report.get("model")) or not nonempty_text(report.get("reason"))))
             or not report.get("invocation_id")
             or report["evidence_sha256"] != evidence_hash(work, state, source, theory)
             or not report.get("question")):
@@ -558,20 +649,15 @@ def review(work, state, report):
     if any(row["invocation_id"] == report["invocation_id"] for row in state["history"]):
         raise ValueError("Duplicate review invocation")
     outcome = report["outcome"]
-    if not light and state.get("topic_reasoning_required") and outcome != "technical":
+    if strict and state.get("topic_reasoning_required") and outcome != "technical":
         validate_sociology_review(report)
-        if state.get("firsthand_observation"):
-            packet = load_research(work, state)
-            event_packet = packet["event_packet"]
-            validate_question_origin(report, firsthand_events(
-                packet["reality"], compare_events(event_packet), event_packet["sources"]))
-    if not light and state.get("topic_reasoning_required") and outcome in {"academic_pass", "pass", "missing_data", "materials_pending"}:
+    if strict and state.get("topic_reasoning_required") and outcome in {"academic_pass", "pass", "missing_data", "materials_pending"}:
         bundles = report.get("topic_reasoning", {})
         for stage in TASKS:
             check_topic_reasoning(stage, bundles.get(stage, {}), {"verdict": "READY"})
-    if not light and outcome in {"pass", "academic_pass", "missing_data", "materials_pending"} and report.get("academic_value") != "pass":
+    if strict and outcome in {"pass", "academic_pass", "missing_data", "materials_pending"} and report.get("academic_value") != "pass":
         raise ValueError("An explicit academic value pass is required")
-    if light or (state.get("reality_first") and outcome in {"pass", "missing_data"}):
+    if (light and final) or (state.get("reality_first") and outcome in {"pass", "missing_data"}):
         packet = report.get("research_case", {})
         if (not isinstance(packet, dict) or packet.get("core_question") != report["question"]
                 or not packet.get("context")):
@@ -580,7 +666,7 @@ def review(work, state, report):
         if (not isinstance(expectations, list) or not expectations
                 or not all(isinstance(item, str) and item.strip() for item in expectations)):
             raise ValueError("Attach nonempty hypotheses, propositions or research subquestions")
-    if not light and outcome == "pass" and report.get("data_feasibility") != "pass":
+    if strict and outcome == "pass" and report.get("data_feasibility") != "pass":
         raise ValueError("Data feasibility must pass before additional search or freeze")
     if outcome == "academic_pass":
         if final or state["status"] == "design_review":
@@ -609,7 +695,7 @@ def review(work, state, report):
         if method:
             state["research_method"] = method
         state["status"] = "s08_ready" if final else "supplemental"
-        if light:
+        if light and final:
             state["final_review_sha256"] = digest(report)
         if not final:
             state["initial_sha256"] = digest(load(source))
@@ -635,6 +721,9 @@ def freeze(work, state):
     if (light or state.get("method_paths")) and method != select_method(final.get("method_assessment"), "pass"):
         raise ValueError("Reviewed design and method handoff do not match")
     if light:
+        if state["mode"] == "formal":
+            for report in state["history"]:
+                verified_topic_review_files(work, report)
         verify_review_materials(work, final, light=True)
     elif state.get("qual_search_receipts") and method["path"] != "quantitative":
         path = method["path"]
@@ -741,6 +830,13 @@ def evidence_hash(work, state, path, theory):
             if digest(evidence["papers"]) != state.get("merged_sha256"):
                 raise ValueError("Accepted merged literature changed")
         evidence.update(run_id=state["run_id"], review_policy="light")
+    if state.get("literature_tracks") and not light:
+        phases = ("initial", "supplemental") if path.name == "merged_literature.json" else ("initial",)
+        for phase in phases:
+            receipt_sha256 = literature_receipt_hash(work, phase)
+            if receipt_sha256 != state.get(f"{phase}_receipt_sha256"):
+                raise ValueError(f"Accepted {phase} track receipts changed")
+            evidence[f"{phase}_receipt_sha256"] = receipt_sha256
     verify_external_literature(work, state, evidence["papers"], theory)
     if state.get("reality_first"):
         evidence["reality"] = load_reality(work, state)
@@ -757,7 +853,9 @@ def evidence_hash(work, state, path, theory):
         evidence["event_comparison"] = comparison
     if state.get("research_route") == "B":
         research = load_research(work, state)
-        if not light:
+        if light and state["mode"] == "formal":
+            verify_critical(work, research["exchange"])
+        elif not light:
             verify_external_critical(work, research["exchange"])
         evidence["research_packet"] = research
     return digest(evidence)
@@ -780,7 +878,7 @@ def load_research(work, state):
 
 
 def verify_external_critical(work, exchange):
-    receipt = exchange["critical_receipt"]
+    receipt = exchange.get("critical_receipt", {})
     if "provider_receipt" not in receipt:
         return False
     file = contained(work, receipt["provider_receipt"])
@@ -794,20 +892,26 @@ def verify_external_critical(work, exchange):
     return True
 
 
-def record_research(work, state, packet):
-    """Accept B's jointly developed artifacts through the existing evidence checks."""
-    if state.get("research_route") != "B" or state["status"] != "research_exploration":
-        raise ValueError("Only a new 6.0B run accepts an autonomous research packet")
-    light = light_review(work, state)
-    comparison = compare_events(packet["event_packet"])
-    exchange = packet["exchange"]
-    if light:
-        if not all(nonempty_text(exchange.get(key)) for key in
-                   ("expectation", "observation", "initial_explanation", "challenge",
-                    "candidate_question", "research_actor")):
-            raise ValueError("Record the observation, expectation, explanation, alternatives and resulting question")
-    else:
-        validate_exchange(exchange)
+def verify_critical(work, exchange):
+    if (not nonempty_text(exchange.get("critical_actor"))
+            or exchange["critical_actor"] == exchange.get("research_actor")
+            or not isinstance(exchange.get("critical_receipt"), dict)):
+        raise ValueError("Independent challenge requires a distinct completed invocation")
+    if not verify_external_critical(work, exchange):
+        receipt = exchange["critical_receipt"]
+        for kind in ("events", "response"):
+            file = (work / receipt[kind]).resolve()
+            if not file.is_relative_to(work.resolve()):
+                raise ValueError("Independent challenge files must belong to this run")
+            if hashlib.sha256(file.read_bytes()).hexdigest() != receipt[f"{kind}_sha256"]:
+                raise ValueError("Independent challenge receipt changed")
+        calls = [json.loads(line) for line in (work / receipt["events"]).read_text(
+            encoding="utf-8-sig").splitlines()]
+        if ([row["thread_id"] for row in calls if row["type"] == "thread.started"] != [exchange["critical_actor"]]
+                or not any(row["type"] == "turn.completed" for row in calls)):
+            raise ValueError("Independent challenge lacks a completed Codex invocation")
+
+
 def screen_candidate_questions(exchange, events):
     screening = exchange.get("candidate_screening")
     if not isinstance(screening, dict) or not nonempty_text(screening.get("comparison_reason")):
@@ -842,15 +946,80 @@ def screen_candidate_questions(exchange, events):
     return True
 
 
-    if not light and not verify_external_critical(work, exchange):
-        receipt = exchange["critical_receipt"]
-        for kind in ("events", "response"):
-            file = (work / receipt[kind]).resolve()
-            if not file.is_relative_to(work.resolve()):
-                raise ValueError("Independent challenge files must belong to this run")
-            if hashlib.sha256(file.read_bytes()).hexdigest() != receipt[f"{kind}_sha256"]:
-                raise ValueError("Independent challenge receipt changed")
-        calls = [json.loads(line) for line in (work / receipt["events"]).read_text(
+FIELD_SELECTION_INSTRUCTION = (
+    "真实性是入选底线。先说明发现事件中的关系角色、相冲突的规则或行动期待、可以区分的解释。"
+    "产品使用、技术故障、消费操作和生活技巧通常淘汰；有来源能观察到组织、家庭或群体关系时才考虑。"
+    "先固定核心学术问题，再比较发现情境和至少一个不同情境。逐项写明经验锚点、关系角色、"
+    "可观察的机制与竞争解释、材料及取证限制，按解释和取证能力取舍。经验锚点须引用事件 ID，"
+    "可以引用发现事件说明经验桥梁，但须说明它能支持什么以及目标情境哪里仍待核。"
+    "初选场域后查公开亲历并记录反例或可能推翻解释的观察，再据实形成具体问句并初核材料。"
+    "没有可观察场域就令 selected_question 为 null 并说明障碍；不得把设想作为已观察事实。"
+    "在 exchange.field_selection 写 discovery_event_ids、selected_field、decision_reason、"
+    "candidates。按发现场域、备选场域的顺序记录。每项含 context、anchor_event_ids、empirical_basis、social_relations、"
+    "empirical_tension、mechanism_test、material_limits；context 是各场域的唯一名称。"
+    "field_selection 另写 observation_event_ids 和 feasibility，记录入选场域实际观察、"
+    "来源边界及剩余缺口。转场时 observation_event_ids 须包含发现事件之外的新事件。"
+    "入选项 academic_question 须与 exchange.academic_question 一致，question 须为入选场域的具体问句。"
+    "让 exchange.search_focus 和 issue_plan 随具体问句对齐。"
+)
+
+
+def validate_field_selection(exchange, events):
+    field = exchange.get("field_selection")
+    if not isinstance(field, dict):
+        raise ValueError("Record the empirical field comparison before literature search")
+
+    def event_ids(record, key):
+        ids = record.get(key)
+        if not isinstance(ids, list) or not ids or not all(
+                isinstance(item, str) and item in events for item in ids):
+            raise ValueError(f"{key} must refer to traceable firsthand events")
+        return set(ids)
+
+    discovery = event_ids(field, "discovery_event_ids")
+    observation = event_ids(field, "observation_event_ids")
+    candidates = field.get("candidates")
+    if not isinstance(candidates, list) or len(candidates) < 2:
+        raise ValueError("Compare the discovery field with at least one alternative")
+    contexts = {}
+    for row in candidates:
+        if not isinstance(row, dict) or not all(nonempty_text(row.get(key)) for key in (
+                "context", "empirical_basis", "social_relations", "empirical_tension",
+                "mechanism_test", "material_limits")):
+            raise ValueError("Explain the empirical and analytical basis of each field")
+        name = normalize(row["context"])
+        if not name or name in contexts:
+            raise ValueError("Compare distinct empirical fields")
+        contexts[name] = event_ids(row, "anchor_event_ids")
+    selected = field.get("selected_field")
+    if not nonempty_text(selected) or normalize(selected) not in contexts:
+        raise ValueError("Select a field from the comparison")
+    if not all(nonempty_text(field.get(key)) for key in ("decision_reason", "feasibility")):
+        raise ValueError("Record the field decision and preliminary materials check")
+    if not discovery <= next(iter(contexts.values())):
+        raise ValueError("List the discovery field first and link its discovery events")
+    if not observation <= contexts[normalize(selected)]:
+        raise ValueError("Link actual field observations to the selected field")
+    if normalize(selected) != next(iter(contexts)):
+        discovery_sources = set().union(*(events[key] for key in discovery))
+        if not any(events[key] - discovery_sources for key in observation - discovery):
+            raise ValueError("A field transfer requires a new firsthand event in the selected field")
+    screening = exchange["candidate_screening"]
+    question = next(row for row in screening["candidates"]
+                    if row["question"] == screening["selected_question"])
+    if (not nonempty_text(exchange.get("academic_question"))
+            or question.get("academic_question") != exchange["academic_question"]
+            or not observation <= set(question["event_ids"])):
+        raise ValueError("Bind the selected field observations to the existing question pair")
+
+
+def record_research(work, state, packet):
+    """Accept B's jointly developed artifacts through the existing evidence checks."""
+    if state.get("research_route") != "B" or state["status"] != "research_exploration":
+        raise ValueError("Only a new 6.0B run accepts an autonomous research packet")
+    light = light_review(work, state)
+    comparison = compare_events(packet["event_packet"])
+    exchange = packet["exchange"]
     if state.get("candidate_screening"):
         screening = exchange.get("candidate_screening")
         if isinstance(screening, dict) and screening.get("selected_question") is None and screening.get("candidates") == []:
@@ -863,15 +1032,26 @@ def screen_candidate_questions(exchange, events):
             return
     if not state.get("candidate_screening") and comparison["event_count"] < 2:
         raise ValueError("Compare independent action events before the evidence handoff")
-            encoding="utf-8-sig").splitlines()]
-        if ([row["thread_id"] for row in calls if row["type"] == "thread.started"] != [exchange["critical_actor"]]
-                or not any(row["type"] == "turn.completed" for row in calls)):
-            raise ValueError("Independent challenge lacks a completed Codex invocation")
+    if light:
+        if not all(nonempty_text(exchange.get(key)) for key in
+                   ("expectation", "observation", "initial_explanation", "challenge",
+                    "candidate_question", "research_actor")):
+            raise ValueError("Record the observation, expectation, explanation, alternatives and resulting question")
+    else:
+        validate_exchange(exchange)
+    if not light or state["mode"] == "formal":
+        verify_critical(work, exchange)
     if not isinstance(exchange.get("search_focus"), str) or not exchange["search_focus"].strip():
         raise ValueError("State the literature search focus")
     if not light:
         for stage in TASKS:
             check_topic_reasoning(stage, packet["topic_reasoning"].get(stage, {}), {"verdict": "REVISE"})
+    if state.get("firsthand_observation"):
+        firsthand_events(packet["reality"], comparison, packet["event_packet"]["sources"])
+        if not nonempty_text(exchange.get("empirical_comparison")):
+            raise ValueError("Explain how the event comparison generated the empirical question before theorizing")
+    if state.get("field_selection"):
+        validate_field_selection(exchange, events)
     validate_issue_plan(packet["issue_plan"])
     candidate = {**state, "status": "reality"}
     record_reality(work, candidate, packet["reality"])
@@ -888,49 +1068,20 @@ def screen_candidate_questions(exchange, events):
     state.update(candidate, research_packet_sha256=digest(packet))
 
 
-
-    if state.get("firsthand_observation"):
-        firsthand_events(packet["reality"], comparison, packet["event_packet"]["sources"])
-        if not nonempty_text(exchange.get("empirical_comparison")):
-            raise ValueError("Explain how the event comparison generated the empirical question before theorizing")
 def prepare(work, state):
     status = state["status"]
     light = light_review(work, state)
+    if status == "exploration_closed":
+        packet = load(work / "research_packet.json")
+        if digest(packet) != state["research_packet_sha256"]:
+            raise ValueError("Closed research packet changed")
+        return {"status": status, "candidate_screening": packet["exchange"]["candidate_screening"]}
     if status == "research_exploration":
         if light:
             firsthand = state.get("firsthand_observation")
             return {"status": status, **({} if firsthand else {"theme": state["theme"]}),
                     "research_route": "B", "review_policy": "light",
                     "source_instruction": FIRSTHAND_OBSERVATION if state.get("firsthand_observation") else PUBLIC_EVENT_SOURCES,
-                    "observation_contract": (
-                        "在 reality.sources 为亲历记录标注 kind=firsthand_account，并填写 locator、context、action、result。"
-                        "在 event_packet 以 source_id 连接不同事件的当事人自述。"
-                        "exchange.empirical_comparison 写明比较怎样生成概念化之前的经验疑问。"
-                        if state.get("firsthand_observation") else None),
-                    "instruction": (
-                        "提交一个 JSON 对象，含 reality、event_packet、exchange、issue_plan。"
-                        "reality 含 phenomenon、search_focus、sources；每个来源含 url、kind、supports、limits。"
-                        "event_packet 是对象，含 sources（来源 ID 到 URL 的字典）、events（数组）、sensitivity。"
-                        "每个事件含 identity（事件 ID，与候选的 event_ids 逐字对应）和 facts，每条事实含 source_id、statement、use、key（布尔值）、status"
-                        "（single_account、corroborated、unverified、contradicted 或 inference）。"
-                        "exchange 内填写 expectation、observation、initial_explanation、challenge、research_actor、"
-                        "candidate_question、search_focus，均为非空文字；challenge 写反例及竞争解释。"
-                        "issue_plan 另填 issue、why、object_search、issue_search、theory_search。"
-                    ),
-                    "workload": run_mode.verified_run(work)["workload"]}
-        return {"status": status, "theme": state["theme"], "research_route": "B",
-                "requirements": TASKS, "source_instruction": PUBLIC_EVENT_SOURCES,
-    if status == "exploration_closed":
-        packet = load(work / "research_packet.json")
-        if digest(packet) != state["research_packet_sha256"]:
-            raise ValueError("Closed research packet changed")
-        return {"status": status, "candidate_screening": packet["exchange"]["candidate_screening"]}
-                "instruction": "自主查证、比较候选、选理论、回看审查意见并重构。成果可反复迭代，各证据及独立反诘须可追溯。",
-                "workload": run_mode.verified_run(work)["workload"]}
-    final = status == "final_review" or state.get("review_phase") == "final"
-    path = work / ("merged_literature.json" if final else "initial/literature_matrix.json")
-    theory = work / "initial/theories.json"
-    if light:
                     **({"candidate_screening_instruction": (
                         "先从同组材料开放探索多个真正不同的解释问题。留意社会关系、规范期待、行动逻辑、"
                         "资源与权力如何形成和改变。材料可以共同启发问题，无须具有同类结果；分别说明各条材料的作用和缺口。"
@@ -952,30 +1103,56 @@ def prepare(work, state):
                         "若全部平庸则 selected_question 为 null；无可用观察线索也可提交空 candidates 并说明理由。"
                         "有入选题时 selected_question 与 candidate_question 一致。"
                     )} if state.get("candidate_screening") else {}),
+                    **({"field_selection_instruction": FIELD_SELECTION_INSTRUCTION}
+                       if state.get("field_selection") else {}),
+                    "observation_contract": (
+                        "在 reality.sources 为亲历记录标注 kind=firsthand_account，并填写 locator、context、action、result。"
+                        "在 event_packet 以 source_id 连接不同事件的当事人自述。"
+                        "exchange.empirical_comparison 写明比较怎样生成概念化之前的经验疑问。"
+                        if state.get("firsthand_observation") else None),
+                    "instruction": (
+                        "提交一个 JSON 对象，含 reality、event_packet、exchange、issue_plan。"
+                        "reality 含 phenomenon、search_focus、sources；每个来源含 url、kind、supports、limits。"
+                        "event_packet 是对象，含 sources（来源 ID 到 URL 的字典）、events（数组）、sensitivity。"
+                        "每个事件含 identity（事件 ID，与候选的 event_ids 逐字对应）和 facts，每条事实含 source_id、statement、use、key（布尔值）、status"
+                        "（single_account、corroborated、unverified、contradicted 或 inference）。"
+                        "exchange 内填写 expectation、observation、initial_explanation、challenge、research_actor、"
+                        "candidate_question、search_focus，均为非空文字；challenge 写反例及竞争解释。"
+                        "issue_plan 另填 issue、why、object_search、issue_search、theory_search。"
+                        + ("正式候选提交独立反诘凭证。" if state["mode"] == "formal" else "")
+                    ),
+                    "workload": run_mode.research_run(work)["workload"]}
+        return {"status": status, "theme": state["theme"], "research_route": "B",
+                "requirements": TASKS, "source_instruction": PUBLIC_EVENT_SOURCES,
+                "instruction": "自主查证、比较候选、选理论、回看审查意见并重构。成果可反复迭代，各证据及独立反诘须可追溯。",
+                "workload": run_mode.research_run(work)["workload"]}
+    if status in {"initial", "supplemental"} and state.get("literature_tracks"):
+        checkpoint = work / status / "checkpoint.json"
+        tracks = state.get("latest_search", {}).get("tracks", {}) if checkpoint.exists() else {}
+        if not tracks:
+            tracks = {key: {"target": target} for key, target in track_allocation(state, status).items()}
+            tracks = {key: dict(row, deficit=row["target"]) for key, row in tracks.items()}
+        history = load(checkpoint)["batches"] if checkpoint.exists() else []
+        selected = next_track(tracks, history)
+        return {"status": status, "tracks": tracks, "next_track": selected,
+                "journals": {"zh": POLICY["journals"][:-2], "en": POLICY["journals"][-2:]},
+                "initial_requires_theory": status == "initial"}
+    final = status == "final_review" or state.get("review_phase") == "final"
+    path = work / ("merged_literature.json" if final else "initial/literature_matrix.json")
+    theory = work / "initial/theories.json"
+    if light and (final or state["mode"] != "formal"):
         task = {"status": status, "theme": state["theme"], "question": state.get("question"),
                 "research_route": "B", "review_policy": "light", "research_context": load_research(work, state)}
         if final:
+            if state["mode"] == "formal":
+                task["formal_review_requirements"] = (VERSION / "sociology_review.md").read_text(
+                    encoding="utf-8").partition(LIGHT_REVIEW_HEADING)[0].strip()
+                task["formal_topic_reasoning_tasks"] = TASKS
             task.update(light_review_questions=LIGHT_QUESTIONS, research_method_options=PATHS,
                         review_instruction=(VERSION / "sociology_review.md").read_text(
                             encoding="utf-8").partition(LIGHT_REVIEW_HEADING)[2].strip(),
                         evidence_sha256=evidence_hash(work, state, path, theory),
                         papers=str(path), theories=str(theory), literature=load(path), theories_context=load(theory))
-        return task
-    task = {"status": status, "theme": state["theme"], "question": state.get("question"),
-            "existing_v32_tasks": TASKS, "revision_uses_existing_evidence": True}
-    task["review_scope"] = {
-        "preliminary_review": "先审查问题的学术价值；证据可得性尚待检查时，可用 academic_pass 保留该判断，转入研究设计。命题是否成立留待经验分析。",
-        "design_review": "审查能否取得真实、可核验且适用的证据；区分待查证据与确认不可得。",
-        "final_review": "审查学术增量、经核实的可行性与设计，不要求经验解释已成立。",
-    }.get(status, "经验阶段才检验解释成立与否；结论不得超出材料。")
-    if state.get("reality_first"):
-        task.update(reality_task=REALITY_TASK, research_and_review_task=RESEARCH_TASK)
-        if status != "reality":
-            task["reality"] = load_reality(work, state)
-    if state.get("explanation_first"):
-        task["observation_instruction"] = OBSERVATION
-        task["critical_instruction"] = "反方质疑解释的前提、找反例与竞争机制，可以提出独立候选题。独立审查另做学术判断与放行。"
-        if state.get("exchange_sha256"):
             if state.get("firsthand_observation"):
                 task["light_review_questions"] = (*LIGHT_QUESTIONS, "question_origin")
                 task["question_origin_instruction"] = (
@@ -991,6 +1168,35 @@ def prepare(work, state):
                     "分别判断来源是否真实启发了问题与正式设计材料是否可比、充分；后两项在 material_support 判断。"
                     "来源或生成过程不足时退回修改。"
                 )
+            if state.get("field_selection"):
+                task["field_selection_review_instruction"] = (
+                    "通过原 question_origin 和 material_support 复核发现材料的社会学价值、"
+                    "核心问句在备选场域是否仍成立、取舍依据、入选场域的真实观察和反例。"
+                    "核对研究对象、具体问句、设计和取证范围是否一致。"
+                    "区分经验桥梁与目标场域证据，按现有审查出口记录需修订或材料待核。"
+                )
+        return task
+    task = {"status": status, "theme": state["theme"], "question": state.get("question"),
+            "existing_v32_tasks": TASKS, "revision_uses_existing_evidence": True}
+    if state.get("literature_tracks"):
+        task["theory_construction_instruction"] = (
+            "为每篇核心文献记录研究问题、理论解释、主要发现、成立条件、解释边界、理论关系和本文用途；"
+            "以已核验来源定位。先用上一解释留下的问题引出下一解释，再统一评述并推导分析维度。"
+            "维度是待检验的分析工具，经验分析后再确定发现、案例配置和章节。"
+        )
+    task["review_scope"] = {
+        "preliminary_review": "先审查问题的学术价值；证据可得性尚待检查时，可用 academic_pass 保留该判断，转入研究设计。命题是否成立留待经验分析。",
+        "design_review": "审查能否取得真实、可核验且适用的证据；区分待查证据与确认不可得。",
+        "final_review": "审查学术增量、经核实的可行性与设计，不要求经验解释已成立。",
+    }.get(status, "经验阶段才检验解释成立与否；结论不得超出材料。")
+    if state.get("reality_first"):
+        task.update(reality_task=REALITY_TASK, research_and_review_task=RESEARCH_TASK)
+        if status != "reality":
+            task["reality"] = load_reality(work, state)
+    if state.get("explanation_first"):
+        task["observation_instruction"] = OBSERVATION
+        task["critical_instruction"] = "反方质疑解释的前提、找反例与竞争机制，可以提出独立候选题。独立审查另做学术判断与放行。"
+        if state.get("exchange_sha256"):
             task["exchange"] = load(work / "explanation_exchange.json")
             task["theory_dialogue_instruction"] = (
                 "比较已读文献如何解释当前事件、自主解释与反方机制在何处一致或分歧、"
@@ -1046,7 +1252,10 @@ def main():
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--report", type=Path)
     parser.add_argument("--external-batch", type=Path)
+    parser.add_argument("--literature-allocation", type=Path)
     args = parser.parse_args()
+    if args.literature_allocation and args.command != "init":
+        parser.error("--literature-allocation is only accepted at init")
     if args.review_policy is not None and args.command != "init":
         parser.error("--review-policy is only accepted at init; subsequent commands use the saved policy")
     if args.external_batch and args.command not in {"initial", "supplemental"}:
@@ -1057,7 +1266,8 @@ def main():
         if not args.theme:
             parser.error("--theme is required")
         print(init(args.run_id, args.mode, args.theme, full_paper=args.full_paper, research_route=args.research_route,
-                   review_policy=args.review_policy or "standard"))
+                   review_policy=args.review_policy or "standard",
+                   allocation=load(args.literature_allocation) if args.literature_allocation else None))
         return
     base = run_mode.RUNS if args.mode == "dev" else VERSION / "runs_candidate"
     work = (base / args.run_id).resolve()
@@ -1069,6 +1279,13 @@ def main():
         state = load(state_path)
         if state["policy_sha256"] != digest(POLICY) or state["mode"] != args.mode or state["run_id"] != args.run_id:
             raise ValueError("Staged policy or run identity changed")
+        allocation = state.get("literature_allocation")
+        allocation_sha256 = None if allocation is None else run_mode.digest(allocation)
+        recorded_manifest = manifest if manifest is not None else load(work / "run_manifest.json")
+        if recorded_manifest.get("literature_allocation_sha256") != allocation_sha256:
+            raise ValueError("Literature allocation changed after initialization")
+        if allocation is not None and manifest is None:
+            manifest = run_mode.research_run(work)
         light_review(work, state, manifest)
         result = None
         if args.command in ("initial", "supplemental"):

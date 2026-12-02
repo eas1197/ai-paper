@@ -25,11 +25,15 @@ def frozen_source(directory):
     final = state["history"][-1]
     method = select_method(final["method_assessment"], final["outcome"])
     evidence_hash = staged_topic.evidence_hash(run, state, inside(run, names[2]), inside(run, names[3]))
+    external_topic_review = (freeze["mode"] == "formal" and bool(state.get("literature_tracks"))
+                             and state.get("review_policy") == "light")
     if (state["run_id"] != run.name or state["status"] != "frozen" or freeze.get("stage") != "S08"
             or freeze["mode"] != state["mode"] or freeze.get("formal_eligible") is not False
             or freeze.get("scope") != {"dev": "experimental", "formal": "formal_candidate"}[state["mode"]]
             or final["outcome"] != "pass" or final["academic_value"] != "pass"
-            or final["data_feasibility"] != "pass" or final["model"] != "gpt-6.2-sol"
+            or final["data_feasibility"] != "pass"
+            or (not external_topic_review and final["model"] != "gpt-6.2-sol")
+            or not isinstance(final.get("model"), str) or not final["model"].strip()
             or not final["invocation_id"] or final["invocation_id"] in
             {review["invocation_id"] for review in state["history"][:-1]}
             or freeze["evidence_sha256"] != final["evidence_sha256"] or evidence_hash != freeze["evidence_sha256"]
@@ -41,15 +45,21 @@ def frozen_source(directory):
     locks = [file_lock(inside(run, name)) for name in names if inside(run, name).is_file()]
     locks.extend(file_lock(path) for path in staged_topic.verify_external_literature(
         run, state, literature, inside(run, names[3])))
+    if freeze["mode"] == "formal" and state.get("literature_tracks"):
+        staged_topic.run_mode.research_run(run)
+        if state.get("review_policy") == "light":
+            locks.extend(file_lock(path) for report in state["history"]
+                         for path in staged_topic.verified_topic_review_files(run, report))
     if method["path"] != "quantitative":
         decision = final["method_assessment"]["paths"][method["path"]]
         verify_material_review(run, method["path"], decision, freeze["question"])
         preliminary = inside(run, Path("qualitative") / decision["search_attempt"])
-        locks.extend(file_lock(inside(preliminary, name)) for name in
-                     ("conversion.json", "material_receipt.json", "events.jsonl", "response.json"))
-        budget_file = inside(run, "run_manifest.json")
-        budget = load(budget_file)["workload"]["11"]["native_search_actions"]
         receipt = load(inside(preliminary, "material_receipt.json"))
+        locks.extend(file_lock(inside(preliminary, name)) for name in
+                     ("conversion.json", "material_receipt.json", "response.json"))
+        locks.extend(file_lock(path) for path in qual_materials.source_receipt_files(preliminary, receipt))
+        budget_file = inside(run, "run_manifest.json")
+        budget = load(inside(run, "run_manifest.json"))["workload"]["11"]["native_search_actions"]
         replay = qual_materials.read_materials(preliminary, budget)
         if any(receipt[key] != value for key, value in replay.items()):
             raise ValueError("原 06 初步材料与原生检索记录不一致")
@@ -89,6 +99,8 @@ def reviewed_plan(run, status_file, locks):
     packet, review = load(packet_file), load(review_file)
     matrix = inside(run, packet["analysis_matrix"])
     contract = binding(run, matrix.parent)
+    from question_binding import require_current_theory
+    require_current_theory(run, matrix.parent)
     record = status["review"]
     spent = status["revisions"]
     if type(spent) is not int or not 0 <= spent <= 2:
@@ -102,7 +114,7 @@ def reviewed_plan(run, status_file, locks):
             or packet["question_binding"] != contract or review["question_binding"] != contract
             or load(matrix)["question_binding"] != contract):
         raise ValueError("3.x writing plan, matrix or independent review changed")
-    area = inside(run, "autonomous_writing")
+    area = plan.parent.parent
     candidates = [item for item in area.glob("plan_review_*/attempt_*/validated.json") if load(item) == record]
     if len(candidates) != 1:
         raise ValueError("3.x writing plan lacks a unique independent review receipt")
@@ -118,6 +130,10 @@ def reviewed_plan(run, status_file, locks):
             or request["inputs"]["plan"] != plan.read_text(encoding="utf-8")
             or load(response) != record["answer"] or sha(response) != record["response_sha256"]):
         raise ValueError("3.x independent plan review differs from the frozen request")
+    if packet.get("plan_contract") == "progressive_v2" and (
+            request["inputs"].get("plan_input") != packet
+            or request["inputs"].get("plan_input_sha256") != staged_topic.run_mode.digest(packet)):
+        raise ValueError("Independent review must include the complete plan and core reading records")
     if "provider_receipt_sha256" in record:
         from provider_receipts import external_receipt
 
@@ -139,16 +155,36 @@ def reviewed_plan(run, status_file, locks):
         paths.extend([events_file, login])
     for entry in artifact_lineage(run, matrix.parent):
         folder = inside(run, entry["receipt_path"]).parent
+        entry_receipt = load(folder / "material_receipt.json")
         paths.extend(folder / name for name in ("framework.json", "material_receipt.json",
-                                                "conversion.json", "events.jsonl", "response.json"))
+                                                "conversion.json", "response.json"))
+        paths.extend(qual_materials.source_receipt_files(folder, entry_receipt))
+    if packet.get("plan_contract") == "progressive_v2":
+        framework = load(matrix.parent / "framework.json")
+        if (request["inputs"].get("framework") != framework
+                or request["inputs"].get("literature") != load(run / "merged_literature.json")
+                or request["inputs"].get("theories") != load(run / "initial/theories.json")
+                or any(packet[key] != framework[key] for key in ("core_readings", "review_paths", "review_synthesis"))):
+            raise ValueError("Independent plan review differs from the approved theory or source records")
+        from provider_receipts import external_receipt
+        lineage = artifact_lineage(run, matrix.parent)
+        theory_dir = next(inside(run, entry["receipt_path"]).parent / "theory_review"
+                          for entry in lineage
+                          if (inside(run, entry["receipt_path"]).parent / "theory_review").is_dir())
+        theory_record, theory_request, theory_response = external_receipt(theory_dir, "theory_review")
+        if request["inputs"].get("theory_review") != {
+                "receipt": theory_record, "request": load(theory_request), "response": load(theory_response)}:
+            raise ValueError("Independent plan review lacks the actual theory approval")
+        paths.extend((theory_dir / "provider_receipt.json", theory_request, theory_response))
+        paths.extend(inside(run, claim["body_evidence"]["snapshot"])
+                     for note in framework["core_readings"].values() for claim in note["claims"]
+                     if claim.get("reading") == "relevant_body")
     locks.extend(file_lock(inside(run, path)) for path in paths)
     return matrix, packet, record, spent
 
 
 def qualitative(source, attempt):
     run, freeze, final, literature, theories, locks = source
-    if freeze["scope"] != "experimental":
-        raise ValueError("当前定性入口仅支持实验运行")
     if not re.fullmatch(r"attempt_[0-9]{3}", attempt):
         raise ValueError("分析批次必须为 attempt_NNN")
     method = freeze["research_method"]["path"]
@@ -156,14 +192,17 @@ def qualitative(source, attempt):
     preliminary = load(inside(run, f"qualitative/{decision['search_attempt']}/material_receipt.json"))
     conversion = load(inside(run, f"qualitative/{decision['search_attempt']}/conversion.json"))
     folder = inside(run, f"qualitative_framework/{attempt}")
-    required = ("framework.json", "conversion.json", "material_receipt.json", "events.jsonl",
-                "response.json", "analysis_matrix.json", "matrix_review.json")
     status_file = inside(run, "autonomous_writing_status.json")
     plan_required = load(run / "staged_topic.json").get("topic_reasoning_required")
     plan = None
     if status_file.is_file() and load(status_file)["status"] == "reviewed_plan":
         matrix_file, plan, plan_review, spent = reviewed_plan(run, status_file, locks)
         folder = matrix_file.parent
+    receipt_hint = load(folder / "material_receipt.json") if (folder / "material_receipt.json").is_file() else {}
+    events_name = "external_materials.json" if receipt_hint.get("engine") == "external_snapshot_v1" else "events.jsonl"
+    required = ("framework.json", "conversion.json", "material_receipt.json", events_name,
+                "response.json", "analysis_matrix.json", "matrix_review.json")
+    if plan is not None:
         required = required[:-2]
     files = {name: inside(folder, name) for name in required}
     missing = [name for name, path in files.items() if not path.is_file()]
@@ -205,7 +244,7 @@ def qualitative(source, attempt):
             critical_file = inside(run, exchange["critical_receipt"]["provider_receipt"])
             _, prompt, response = external_receipt(critical_file.parent, "critical")
             locks.extend(file_lock(path) for path in (exchange_file, critical_file, prompt, response))
-            prior.extend([exchange["research_actor"], exchange["critical_actor"]])
+        prior.extend(exchange[key] for key in ("research_actor", "critical_actor") if exchange.get(key))
     if (review["decision"] != "pass" or (not plan and review["reviewer"] != "gpt-6.2-sol")
             or not review["invocation_id"] or review["invocation_id"] in
             set(prior)
@@ -239,6 +278,15 @@ def qualitative(source, attempt):
                    file_lock(Path(__file__).with_name("stage07.py"))])
     if plan:
         task["reviewed_writing_plan"] = plan
+        if plan.get("plan_contract") in {"progressive", "progressive_v2"}:
+            task["sections"] = [
+                {**chapter, "section": chapter["title"],
+                 "dimension_ids": chapter.get("dimension_ids", []),
+                 "subsections": chapter["sections"],
+                 "matrix_results": bool(chapter.get("dimension_ids")) or chapter["id"] == "conclusion"}
+                for chapter in plan["chapters"]
+            ]
+            task["progressive_structure"] = True
         task["writing_budget"]["revisions"] = min(writing_policy["revisions"], max(0, 2 - spent))
     if verify_locks(task["input_files"]):
         raise ValueError("准备期间定性写作输入发生变化")
