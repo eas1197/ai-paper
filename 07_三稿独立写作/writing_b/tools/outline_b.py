@@ -7,7 +7,7 @@ from pathlib import Path
 from ingest import STRUCTURE_LIB, load_json, sha256_file, write_json
 
 FORBIDDEN_SECTION_PATTERNS = [
-    re.compile(r"证据缺项|核验门槛|核查门槛|材料缺口|可证边界|可证范围|未核实|仍未知|研究边界|资料边界"),
+    re.compile(r"证据缺项|核验门槛|核查门槛|材料缺口|可证边界|可证范围|未核实|仍未知|研究边界|资料边界|从核心概念推演[一二三四五六七八九十\d]+个"),
 ]
 QUAL_PROPOSITION_LIST_RE = re.compile(r"命题\s*[1-9一二三四五六七八九十]|假设\s*[1-9一二三四五六七八九十]|\bH[1-9]\b")
 METHOD_DEFENSIVE_RE = re.compile(
@@ -46,7 +46,7 @@ def build_outline_request(work_dir: str | Path, *, target_words: int = 14000) ->
         "4. 框架推演出几层，后文经验分析就严格拆成对应的几个独立章节（或同一分析章下的对应几个平行大节），做到一层对一点。\n"
         "5. 定性经验分析的每一个点内部必须按四步递进推演安排段落：先把核心事情经过说清楚 -> 从事实过程推出第一层机制 -> 带入对照事件逐层推出条件分化与边界 -> 收束本层并过渡到下一点；"
         "禁止在一个分析节里用“第一条路径/第二条路径”“第一种回应/第二种回应”“首先/其次/最后”这种先贴标签再塞案例的平铺罗列。\n"
-        "6. 方法部分只写对象选择、资料收集、适用性与编码方式，禁止单设“研究边界/资料边界”小节，禁止写“覆盖有限、本文严格立足于……”之类的防御性免责话术；不要使用比喻或拟人。\n"
+        "6. 方法部分只写对象选择、资料收集、适用性与编码方式，禁止单设“研究边界/资料边界”小节，禁止写“覆盖有限、本文严格立足于……”之类的防御性免责话术；章节与小节标题须凝练学术，避免口语问句或“从核心概念推演三个分析层次”之类说明书式标题；不要使用比喻或拟人。\n"
         f"7. 目标全文字数约 {target_words} 字。\n"
         "只输出一个合法 JSON 对象，包含 title, route, target_words, core_concept, framework_layers, core_argument, selections, chapters。"
     )

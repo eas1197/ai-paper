@@ -28,7 +28,11 @@ AUDIT_GLOBAL_RE = re.compile(
     r"|仅限于[^，。；\n]{0,16}所记录|可见分工|可见安排"
 )
 AUDIT_NON_LIMIT_RE = re.compile(r"未明[。；，]|尚不清楚|仍未确定|仍缺[^，。；\n]{0,12}记录")
-FORBIDDEN_HEADING_RE = re.compile(r"研究边界|资料边界|可证范围|证据缺项|核验门槛|核查门槛|材料缺口")
+FORBIDDEN_HEADING_RE = re.compile(r"研究边界|资料边界|可证范围|证据缺项|核验门槛|核查门槛|材料缺口|从核心概念推演[一二三四五六七八九十\d]+个")
+SCAFFOLD_META_RE = re.compile(
+    r"直接从概念的[^，。；\n]{0,10}推演而来|由概念的[^，。；\n]{0,10}推演而出|顺着概念的[^，。；\n]{0,10}自然延伸出来"
+    r"|完成第[一二三四]层推演|第[一二三四]层推演便|生出一个自然的问题|答案立刻清晰起来|读者或许会产生一种错觉|摆到[^，。；\n]{1,10}旁边做对照"
+)
 REVIEW_CLICHE_RE = re.compile(
     r"现有研究都忽略了|已有研究都忽略了|学界普遍忽略了|本文填补了[^，。；\n]{0,12}空白"
     r"|填补了国内[^，。；\n]{0,12}空白|填补了该领域[^，。；\n]{0,12}空白|错误地认为|错误地使用了"
@@ -78,7 +82,7 @@ def build_draft_request(work_dir: str | Path) -> dict:
         "禁止在一个分析节里连续用“第一条路径是/第二条路径是”“第一种回应是/第二种回应是”“首先/其次/最后”平铺罗列案例。\n"
         "7. 方法部分只讲对象选择、资料收集、适用性与编码方式，不设“研究边界”小节，不提前写免责声明；研究局限只在结论最后一段简短中性交代。\n"
         "8. 文中引用文献或材料时，用括号括注对应 marker（如`（陈鹏，2016）`），多条用中文分号分隔；同时提供结构化 references 数组。\n"
-        "9. 严格遵守语言库：自然可读、言辞平和、零比喻拟人、零硬审计与软免责套话、零作者/研究载体开头、不编造引文与原话。\n"
+        "9. 严格遵守语言库：保持适度学术书面语（既不过于口语直白，也不堆砌晦涩抽象词）、言辞平和、零比喻拟人、零硬审计与软免责套话、零作者/研究载体开头；章节与小节标题凝练概括核心概念或机制，框架推演与经验递进自然融入实质论证，禁止直白写出“第一层逻辑从概念前半段推演而来”“由此完成第几层推演”等暴露写作结构的元话语。\n"
         "输出 JSON 对象：包含 manuscript（完整 Markdown 正文，末尾不重复写参考文献清单）和 references（数组）。"
     )
     request = {
@@ -199,6 +203,8 @@ def check_manuscript(work_dir: str | Path, markdown_text: str, references: list[
                 errors.append(f"第{lineno}行 非结论章节含防御表达: {m.group(0)}")
         for m in REVIEW_CLICHE_RE.finditer(raw):
             errors.append(f"第{lineno}行 含禁止的贬低/夸大套话: {m.group(0)}")
+        for m in SCAFFOLD_META_RE.finditer(raw):
+            errors.append(f"第{lineno}行 含过于直白的元话语或讲课式口语过渡: {m.group(0)}")
         if route == "qualitative":
             for m in QUAL_PROPOSITION_LIST_RE.finditer(raw):
                 errors.append(f"第{lineno}行 定性论文禁止定量式命题/假设编号写法: {m.group(0)}")

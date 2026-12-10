@@ -288,6 +288,8 @@ class WritingB3PipelineTest(unittest.TestCase):
 第一条路径是异议后归账（公开帖文，2026）。
 
 第二条路径是房产前置问责（公开帖文，2026）。
+
+第一层分析逻辑直接从概念的前半段推演而来，答案立刻清晰起来（王敏，2020）。
 """
             refs = [
                 {"source_id": "A_1111111111111111", "marker": "王敏，2020", "entry": "王敏：《代际互惠》，《社会学研究》2020年。"},
@@ -301,6 +303,7 @@ class WritingB3PipelineTest(unittest.TestCase):
             self.assertTrue(any("严格立足于" in e for e in report["errors"]), report["errors"])
             self.assertTrue(any("可见分工" in e for e in report["errors"]), report["errors"])
             self.assertTrue(any("分点贴标签罗列" in e for e in report["errors"]), report["errors"])
+            self.assertTrue(any("元话语或讲课式口语过渡" in e for e in report["errors"]), report["errors"])
 
 
 if __name__ == "__main__":
