@@ -1,4 +1,4 @@
-"""Offline unit & integration tests for the standalone writing_b (b.2) pipeline."""
+"""Offline unit & integration tests for the standalone writing_b (b.3) pipeline."""
 from __future__ import annotations
 
 import json
@@ -71,18 +71,27 @@ def _make_fake_upstream(root: Path) -> Path:
     return src
 
 
-def _sample_outline_v2() -> dict:
+def _sample_outline_v3() -> dict:
     return {
-        "title": "道德账本的协商激活：父母既往投入如何成为成年子女照护义务的理由",
+        "title": "既往投入的义务化援引：家庭照护协商中的资源、角色与边界",
         "route": "qualitative",
-        "target_words": 12000,
-        "core_concept": "道德账本的协商激活（包含归账、核账与分流三个机制环节）",
-        "core_argument": "父母既往投入并非自动生成照护义务，而是通过协商中的归账、核账与分流过程成为具体义务主张的道德理由。",
+        "target_words": 15000,
+        "core_concept": "既往投入的义务化援引",
+        "framework_layers": [
+            {"layer": "投入的道德再界定", "derivation": "由概念中“既往投入”并非现成欠条推出：投入必须先在互动中被重新界定为义务理由"},
+            {"layer": "援引主张的角色结构", "derivation": "由概念中“援引”发生在亲属关系中推出：不同角色分合改写主张说服力"},
+            {"layer": "义务回应与分工分流", "derivation": "由概念中“义务化”只是单方主张推出：最终分工取决于子女回应与替代条件"},
+        ],
+        "core_argument": "父母既往投入并非自动生成照护义务，而是顺着投入再界定、角色分合与回应分流三个由概念推出的环节转化为具体分工或僵局。",
         "selections": {
             "problem": {"entry": "B", "question_type": "3", "significance": "1", "reason": "从具体陪诊争议切入家庭互惠机制"},
             "literature": {"organization": "C", "contribution_position": "1", "reason": "按视角推进拆为两组独立文献小节"},
-            "framework": {"qualitative_logic": "2", "reason": "紧跟核心概念构建定性分析框架"},
-            "analysis": {"structure": "1", "reason": "按核心概念拆分的机制环节展开"},
+            "framework": {
+                "qualitative_logic": "2",
+                "derivation_mode": "1",
+                "reason": "由核心概念内在要件一步步推出三层分析框架",
+            },
+            "analysis": {"structure": "1", "reason": "三层框架一一对应三章经验分析，每章内部四步推演"},
             "conclusion": {"policy": "2", "reason": "偏家庭社会学理论解释"},
         },
         "chapters": [
@@ -90,51 +99,65 @@ def _sample_outline_v2() -> dict:
                 "module": "problem",
                 "title": "问题的提出",
                 "goal": "引出家庭照护协商中旧投入被援引的经验现象与核心问题",
-                "target_words": 1200,
+                "target_words": 1500,
                 "sections": [{"title": "研究问题", "paragraphs": ["提出家庭照护中的互惠争议"]}],
             },
             {
                 "module": ["literature", "framework"],
                 "title": "文献综述与分析框架",
-                "goal": "分组展开文献逻辑关系并紧跟核心概念构建分析框架",
-                "target_words": 3400,
+                "goal": "分组展开文献逻辑关系并从核心概念推演出三层分析框架",
+                "target_words": 4200,
                 "sections": [
                     {"role": "literature", "title": "代际互惠与孝道伦理的规范解释", "paragraphs": ["梳理主流观点与分歧"]},
                     {"role": "literature", "title": "家庭协商与关系工作的互动视角", "paragraphs": ["梳理协商转向与推进"]},
-                    {"role": "framework", "title": "分析框架：道德账本的协商激活", "paragraphs": ["界定核心概念并展开归账、核账与分流机制"]},
+                    {"role": "framework", "title": "分析框架：既往投入的义务化援引", "paragraphs": ["界定核心概念并由概念要件推演出三层机制"]},
                 ],
             },
             {
                 "module": "method",
                 "title": "研究方法与案例资料",
-                "goal": "交代多案例文本比较设计与资料来源",
-                "target_words": 1000,
-                "sections": [{"title": "案例与资料", "paragraphs": ["交代跨家庭事件比较单元与文本来源"]}],
+                "goal": "交代多案例文本比较设计、适用性与编码方式",
+                "target_words": 1200,
+                "sections": [{"title": "分析单元与案例资料", "paragraphs": ["交代跨家庭事件比较单元与文本来源"]}],
             },
             {
                 "module": "analysis",
-                "title": "机制分析",
-                "goal": "按归账、核账与分流展开分析",
-                "target_words": 5200,
-                "sections": [{"title": "异议后的归账与边界争辩", "paragraphs": ["分析跨省陪诊争议中的归账过程"]}],
+                "title": "投入如何进入议程：异议触发与选择性激活",
+                "goal": "对应框架第一层：先交代典型经过再对比推出激活条件",
+                "target_words": 2300,
+                "sections": [{"title": "从日常沉默到异议后的道德归账", "paragraphs": ["先还原跨省陪诊经过再推演条件分化"]}],
+            },
+            {
+                "module": "analysis",
+                "title": "谁在向谁主张：五重角色分合与道德张力",
+                "goal": "对应框架第二层：先交代角色错位过程再对比推出张力差异",
+                "target_words": 2300,
+                "sections": [{"title": "跨对象转嫁与同辈问责的对照", "paragraphs": ["先还原跨对象转嫁经过再推演角色对称性"]}],
+            },
+            {
+                "module": "analysis",
+                "title": "义务如何落地或受阻：分层回应与替代分流",
+                "goal": "对应框架第三层：先交代回应拉锯再推演替代条件与协议化解",
+                "target_words": 2300,
+                "sections": [{"title": "承认受益与拒绝指派的边界调节", "paragraphs": ["先还原边界拉锯过程再推演护工与调解条件"]}],
             },
             {
                 "module": "conclusion",
                 "title": "结论与讨论",
-                "goal": "概括发现、对话理论并说明研究局限",
+                "goal": "概括发现、对话理论并在末段简短说明局限",
                 "target_words": 1200,
-                "sections": [{"title": "主要结论与讨论", "paragraphs": ["回应核心问题并展开理论对话"]}],
+                "sections": [{"title": "主要结论与讨论", "paragraphs": ["回应核心问题、展开理论对话并在末段交代后续方向"]}],
             },
         ],
     }
 
 
-class WritingB2PipelineTest(unittest.TestCase):
-    def test_end_to_end_b2_pipeline(self):
+class WritingB3PipelineTest(unittest.TestCase):
+    def test_end_to_end_b3_pipeline(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             src = _make_fake_upstream(tmp_path)
-            work = tmp_path / "run_b2"
+            work = tmp_path / "run_b3"
 
             manifest = ingest_candidate_run(src, work)
             self.assertEqual(manifest["route"], "qualitative")
@@ -142,21 +165,21 @@ class WritingB2PipelineTest(unittest.TestCase):
             self.assertNotIn("evidence_boundary", brief)
 
             req = build_outline_request(work)
-            self.assertEqual(req["stage"], "writing_b2_outline")
+            self.assertEqual(req["stage"], "writing_b3_outline")
 
-            res_outline = save_outline(work, _sample_outline_v2())
+            res_outline = save_outline(work, _sample_outline_v3())
             self.assertEqual(res_outline["status"], "passed", res_outline)
 
             dreq = build_draft_request(work)
-            self.assertEqual(dreq["stage"], "writing_b2_draft")
+            self.assertEqual(dreq["stage"], "writing_b3_draft")
 
-            good_md = """# 道德账本的协商激活：父母既往投入如何成为成年子女照护义务的理由
+            good_md = """# 既往投入的义务化援引：家庭照护协商中的资源、角色与边界
 
 ## 内容提要
 
-本文考察父母过去的资源投入如何成为主张成年子女照护义务的理由。研究采用多案例文本比较方法，围绕跨省陪诊与家庭照护争议展开过程分析。研究提出道德账本的协商激活概念，指出父母既往投入并非静态地决定照护分工，而是通过协商互动中的归账、核账与分流三个环节发生作用。本文细化了代际互惠规范在日常家庭协商中的运作机制与条件边界。
+本文考察父母过去的资源投入如何成为主张成年子女照护义务的理由。研究采用多案例文本比较方法，围绕跨省陪诊与家庭照护争议展开过程分析。研究提出既往投入的义务化援引概念，顺着概念内在要件推演出投入再界定、角色分合与回应分流三个层次。研究表明，父母既往投入并非自动决定照护分工，而是经过具体互动中的再界定、角色检验与边界调节才形成最终安排。本文细化了代际互惠规范在日常家庭协商中的运作机制与条件边界。
 
-**关键词**：代际互惠；既往投入；照护义务；道德账本
+**关键词**：代际互惠；既往投入；照护义务；家庭协商
 
 ## 一、问题的提出
 
@@ -172,25 +195,37 @@ class WritingB2PipelineTest(unittest.TestCase):
 
 在日常照护协商中，家庭成员通过关系工作不断界定情感与金钱往来的意义（李华，2022）。
 
-### （三）分析框架：道德账本的协商激活
+### （三）分析框架：既往投入的义务化援引
 
-紧接上述概念推进，本文将父母既往投入转化为照护义务理由的过程概括为道德账本的协商激活，并从归账、核账与分流三个维度展开分析（王敏，2020；李华，2022）。
+紧接上述概念推进，本文将父母既往投入转化为照护义务理由的过程概括为既往投入的义务化援引，并从投入界定、援引角色与义务落地三个内在要件依次推演出后文分析框架（王敏，2020；李华，2022）。
 
 ## 三、研究方法与案例资料
 
-本文基于公开家庭照护协商文本开展多案例比较（公开帖文，2026）。公开文本难以覆盖未写出的家庭日常细节。
+本文基于公开家庭照护协商文本开展多案例比较，围绕事件先后序列提取请求、理由与回应过程（公开帖文，2026）。
 
-## 四、机制分析
+## 四、投入如何进入议程：异议触发与选择性激活
 
-### （一）异议后的归账与边界争辩
+### （一）从日常沉默到异议后的道德归账
 
-在跨省陪诊争议中，母亲在女儿拒绝全程陪妹妹就医后提及教育支出，将过往投入引入当前照护请求的道义论证（公开帖文，2026）。
+在跨省陪诊争议中，母亲起初并未提起早年支出，直到女儿拒绝全程陪同妹妹就医并建议本地就诊，母亲才翻出教育开支与未来养老（公开帖文，2026）。这一转折说明，常态养育支出平时并不自动成为义务依据，而是在原请求受阻后才被重新界定。
 
-## 五、结论与讨论
+## 五、谁在向谁主张：五重角色分合与道德张力
+
+### （一）跨对象转嫁与同辈问责的对照
+
+当母亲援引对姐姐的教育投入、却要求姐姐跨省照料妹妹时，照护对象与原投入主体发生错位（公开帖文，2026）。这种角色错位显著降低了主张的说服力。
+
+## 六、义务如何落地或受阻：分层回应与替代分流
+
+### （一）承认受益与拒绝指派的边界调节
+
+面对升级后的道德施压，姐姐提出了本地就医的替代方案，同时维持拒绝全程离岗的立场（公开帖文，2026）。由此可见，成年子女将承认亲属联系与接受具体指派分开了。
+
+## 七、结论与讨论
 
 ### （一）主要结论与讨论
 
-父母既往投入通过归账、核账与分流成为协商中的照护理由，而非机械决定最终分工（王敏，2020；李华，2022）。本研究受限于公开文本范围，有待后续访谈深化。
+父母既往投入顺着投入再界定、角色分合与回应分流三个环节进入照护协商，而非机械决定最终分工（王敏，2020；李华，2022）。未来研究可通过面向同一家庭多成员的配对访谈，进一步追踪长期分工演变。
 """
             refs = [
                 {"source_id": "A_1111111111111111", "marker": "王敏，2020", "entry": "王敏：《代际互惠与家庭照护分工》，《社会学研究》2020年。"},
@@ -199,40 +234,35 @@ class WritingB2PipelineTest(unittest.TestCase):
             ]
             dres = save_draft(work, good_md, refs)
             self.assertEqual(dres["status"], "passed", dres)
-            self.assertEqual(len(dres["distribution"]), 5)
+            self.assertEqual(len(dres["distribution"]), 7)
 
             treport = typeset_work_dir(work)
             self.assertEqual(treport["status"], "passed", treport)
 
-    def test_b2_gates_block_single_lit_section_and_qual_propositions(self):
-        # 1. Single literature section blocked
-        bad_lit = _sample_outline_v2()
-        bad_lit["chapters"][1]["sections"] = [
-            {"role": "literature", "title": "全部文献综述", "paragraphs": ["挤成一节"]},
-            {"role": "framework", "title": "分析框架", "paragraphs": ["展开框架"]},
-        ]
-        errs1 = validate_outline(bad_lit, route="qualitative")
-        self.assertTrue(any("至少2个独立分组小节" in e for e in errs1), errs1)
+    def test_b3_gates_block_mismatch_defensive_method_and_enumeration(self):
+        # 1. Framework layers vs empirical chapters mismatch blocked
+        bad_map = _sample_outline_v3()
+        bad_map["chapters"] = [ch for i, ch in enumerate(bad_map["chapters"]) if i != 5]
+        errs1 = validate_outline(bad_map, route="qualitative")
+        self.assertTrue(any("一一对应" in e for e in errs1), errs1)
 
-        # 2. Quantitative-style propositions in qualitative outline blocked
-        bad_prop = _sample_outline_v2()
-        bad_prop["chapters"][1]["sections"][2]["paragraphs"] = ["提出命题1和命题2"]
-        errs2 = validate_outline(bad_prop, route="qualitative")
-        self.assertTrue(any("定量式命题清单" in e for e in errs2), errs2)
+        # 2. Method section with 研究边界 or defensive wording blocked in outline
+        bad_method = _sample_outline_v3()
+        bad_method["chapters"][2]["sections"].append({
+            "title": "资料特征与研究边界",
+            "paragraphs": ["需要明确说明的是，资料覆盖有限，本文严格立足于可见分工安排。"],
+        })
+        errs2 = validate_outline(bad_method, route="qualitative")
+        self.assertTrue(any("研究边界" in e for e in errs2), errs2)
+        self.assertTrue(any("防御性免责" in e for e in errs2), errs2)
 
-        # 3. Low literature+framework ratio blocked
-        bad_ratio = _sample_outline_v2()
-        bad_ratio["chapters"][1]["target_words"] = 1200
-        errs3 = validate_outline(bad_ratio, route="qualitative")
-        self.assertTrue(any("占比过低" in e for e in errs3), errs3)
-
-        # 4. Qualitative draft containing 命题1 blocked
+        # 3. Draft checks block soft defensive disclaimers in method AND parallel enumeration in analysis
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             src = _make_fake_upstream(tmp_path)
-            work = tmp_path / "run_b2"
+            work = tmp_path / "run_b3"
             ingest_candidate_run(src, work)
-            save_outline(work, _sample_outline_v2())
+            save_outline(work, _sample_outline_v3())
             bad_md = """# 测试稿
 
 ## 内容提要
@@ -243,12 +273,34 @@ class WritingB2PipelineTest(unittest.TestCase):
 
 ## 一、问题的提出
 
-第一，命题1指出旧投入会自动产生义务（王敏，2020）。
+引言正文（王敏，2020）。
+
+## 三、研究方法与案例资料
+
+### （一）资料来源特征与研究边界
+
+需要明确说明的是，网络自述覆盖有限，因此本文全部经验分析均严格立足于公开文本记录的可见分工安排（公开帖文，2026）。
+
+## 四、投入如何进入议程：异议触发与选择性激活
+
+### （一）分析节
+
+第一条路径是异议后归账（公开帖文，2026）。
+
+第二条路径是房产前置问责（公开帖文，2026）。
 """
-            refs = [{"source_id": "A_1111111111111111", "marker": "王敏，2020", "entry": "王敏：《代际互惠》，《社会学研究》2020年。"}]
+            refs = [
+                {"source_id": "A_1111111111111111", "marker": "王敏，2020", "entry": "王敏：《代际互惠》，《社会学研究》2020年。"},
+                {"source_id": "mat_case_01", "marker": "公开帖文，2026", "entry": "公开帖文：《家庭记录》，2026年。"},
+            ]
             report = check_manuscript(work, bad_md, refs)
             self.assertEqual(report["status"], "needs_revision")
-            self.assertTrue(any("定量式命题/假设编号" in e for e in report["errors"]), report["errors"])
+            self.assertTrue(any("研究边界" in e for e in report["errors"]), report["errors"])
+            self.assertTrue(any("需要明确说明的是" in e for e in report["errors"]), report["errors"])
+            self.assertTrue(any("覆盖有限" in e for e in report["errors"]), report["errors"])
+            self.assertTrue(any("严格立足于" in e for e in report["errors"]), report["errors"])
+            self.assertTrue(any("可见分工" in e for e in report["errors"]), report["errors"])
+            self.assertTrue(any("分点贴标签罗列" in e for e in report["errors"]), report["errors"])
 
 
 if __name__ == "__main__":

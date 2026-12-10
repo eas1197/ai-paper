@@ -1,12 +1,14 @@
-"""Stage 2 of writing_b (b.2): draft from outline + language_library + deterministic checks.
+"""Stage 2 of writing_b (b.3): draft from outline + language_library + deterministic checks.
 
 No LLM text-review stage. Deterministic checks enforce:
 - Citation and reference consistency against frozen source ledger
 - No leaked internal IDs
-- No defensive/audit phrasing
+- No hard audit terms OR soft defensive disclaimers (including method-section pre-emptive disclaimers)
+- No "研究边界 / 资料边界" method headings
 - No author-led or study-led opening sentences
 - No review cliches ("现有研究都忽略了", "本文填补了空白")
 - In qualitative route: no quantitative-style numbered proposition lists ("命题1/命题2/假设1/H1")
+- In qualitative empirical analysis: no flat parallel label-case enumeration ("第一条路径/第二条路径", "第一种回应/第二种回应", "首先/其次/最后")
 - Chapter word distribution report
 """
 from __future__ import annotations
@@ -22,13 +24,18 @@ INTERNAL_ID_RE = re.compile(
 AUDIT_GLOBAL_RE = re.compile(
     r"仍未知|依然未知|均未知|未知[。；，,]|据称|(?<!之)所称(?!赞)|据[^，。；\n]{1,12}转述"
     r"|未能确认|无法判断|尚不能证明|无法归于|仍未核实|尚未核实|值得进一步核查"
+    r"|需要明确说明的是|需要特别说明的是|覆盖有限|严格立足于|严格限定在|仅立足于"
+    r"|仅限于[^，。；\n]{0,16}所记录|可见分工|可见安排"
 )
 AUDIT_NON_LIMIT_RE = re.compile(r"未明[。；，]|尚不清楚|仍未确定|仍缺[^，。；\n]{0,12}记录")
+FORBIDDEN_HEADING_RE = re.compile(r"研究边界|资料边界|可证范围|证据缺项|核验门槛|核查门槛|材料缺口")
 REVIEW_CLICHE_RE = re.compile(
     r"现有研究都忽略了|已有研究都忽略了|学界普遍忽略了|本文填补了[^，。；\n]{0,12}空白"
     r"|填补了国内[^，。；\n]{0,12}空白|填补了该领域[^，。；\n]{0,12}空白|错误地认为|错误地使用了"
 )
 QUAL_PROPOSITION_LIST_RE = re.compile(r"命题\s*[1-9一二三四五六七八九十]|假设\s*[1-9一二三四五六七八九十]|\bH[1-9]\b")
+QUAL_ANALYSIS_ENUM_NUM_RE = re.compile(r"^\s*第[一二三四五六七八九十1-9][条种个类层]")
+QUAL_ANALYSIS_ENUM_SEQ_RE = re.compile(r"^\s*(?:首先|其次|再次|最后)[，,：:]")
 AUTHOR_LED_ZH_RE = re.compile(
     r"(?:^|[。！？；;\n])\s*(?:根据|据|正如|按照|基于)?([一-龥]{2,4}(?:等|、\s*[一-龥]{2,4}|与[一-龥]{2,4})?)[（(](?:18|19|20)\d{2}[a-z]?[）)]"
     r"(?:\s*(?:指出|认为|发现|提出|强调|区分|表明|论证|讨论|分析|界定|概括|总结|考察|研究|证实|揭示|说明))"
@@ -53,26 +60,29 @@ def load_language_library() -> dict:
 
 
 def build_draft_request(work_dir: str | Path) -> dict:
-    """Build a clean, concise full-manuscript drafting request from outline + language_library."""
+    """Build a clean, concise full-manuscript drafting request from outline + language_library (b.3)."""
     work = Path(work_dir).resolve()
     brief = load_json(work / "clean_brief.json")
     outline = load_json(work / "outline.json")
     lang = load_language_library()
 
     instruction = (
-        "请严格按照 outline（已审定细纲 b.2）、clean_brief（已冻结的文献与一手案例材料）和 language_library（语言库）撰写完整学术论文。\n"
-        "格式要求（适配《中国社会科学》排版）：\n"
+        "请严格按照 outline（已审定细纲 b.3）、clean_brief（已冻结的文献与一手案例材料）和 language_library（语言库 v2）撰写完整学术论文。\n"
+        "格式与论证要求：\n"
         "1. 第一行使用 `# 论文标题`。\n"
         "2. 第二部分使用 `## 内容提要`，撰写 300—450 字提要，概括研究问题、方法与案例、核心发现及理论意义，提要内不加括号引注。\n"
         "3. 紧随其后一行写 `**关键词**：词1；词2；词3；词4`。\n"
         "4. 正文一级标题使用 `## 一、...`，二级标题使用 `### （一）...`，三级标题使用 `#### 1. ...`。\n"
-        "5. 严格遵守细纲的分节与篇幅分布：文献综述按 2–3 个分组小节充分展开组内各种逻辑关系；定性理论框架紧跟核心概念自然推演，禁止写成“命题1、命题2”清单。\n"
-        "6. 文中引用文献或材料时，用括号括注对应 marker（如`（陈鹏，2016）`），多条用中文分号分隔；同时提供结构化 references 数组。\n"
-        "7. 严格遵守语言库：自然可读、言辞平和、零比喻拟人、零防御/审计套话、零作者/研究载体开头、不编造引文与原话。\n"
+        "5. 严格遵守细纲的分节与篇幅分布：文献综述按 2–3 个分组小节展开组内逻辑关系；定性分析框架只做一次清晰核心概念界定，并从概念本身一步步推演出各分析层次（禁止写成“命题1、命题2”清单，也禁止凭空宣布拆为三层）。\n"
+        "6. 经验分析与框架层次一一对应；每一个分析点内部必须按四步推演推进（先把核心事情经过说清楚 -> 推出第一层机制 -> 带入对照案例逐层推出条件分化 -> 收束过渡），"
+        "禁止在一个分析节里连续用“第一条路径是/第二条路径是”“第一种回应是/第二种回应是”“首先/其次/最后”平铺罗列案例。\n"
+        "7. 方法部分只讲对象选择、资料收集、适用性与编码方式，不设“研究边界”小节，不提前写免责声明；研究局限只在结论最后一段简短中性交代。\n"
+        "8. 文中引用文献或材料时，用括号括注对应 marker（如`（陈鹏，2016）`），多条用中文分号分隔；同时提供结构化 references 数组。\n"
+        "9. 严格遵守语言库：自然可读、言辞平和、零比喻拟人、零硬审计与软免责套话、零作者/研究载体开头、不编造引文与原话。\n"
         "输出 JSON 对象：包含 manuscript（完整 Markdown 正文，末尾不重复写参考文献清单）和 references（数组）。"
     )
     request = {
-        "stage": "writing_b2_draft",
+        "stage": "writing_b3_draft",
         "route": brief["route"],
         "instruction": instruction,
         "language_library": lang,
@@ -86,6 +96,19 @@ def build_draft_request(work_dir: str | Path) -> dict:
 def _strip_locator(key: str) -> str:
     m = CITATION_LOCATOR_RE.fullmatch(key.strip())
     return m.group("base").strip() if m else key.strip()
+
+
+def _is_analysis_chapter(chapter_title: str, outline: dict) -> bool:
+    """Identify whether an H2 chapter belongs to the empirical analysis module."""
+    clean = re.sub(r"^[一二三四五六七八九十\d]+[、.\s]+", "", chapter_title).strip()
+    for ch in outline.get("chapters", []):
+        otitle = str(ch.get("title", "")).strip()
+        mod = ch.get("module")
+        mods = {mod} if isinstance(mod, str) else set(mod or [])
+        if otitle and (otitle == clean or otitle in clean or clean in otitle):
+            return "analysis" in mods
+    non_analysis_tokens = ("问题", "引言", "绪论", "文献", "综述", "框架", "理论", "方法", "研究设计", "案例介绍", "事件资料", "结论", "讨论")
+    return not any(tok in clean for tok in non_analysis_tokens)
 
 
 def check_manuscript(work_dir: str | Path, markdown_text: str, references: list[dict]) -> dict:
@@ -128,17 +151,28 @@ def check_manuscript(work_dir: str | Path, markdown_text: str, references: list[
         errors.append("缺少 `关键词：` 行")
 
     current_section = ""
+    current_sub = ""
     abstract_lines: list[str] = []
     chapter_chars: dict[str, int] = {}
     body_chars = 0
     used_markers: set[str] = set()
+    # Track parallel enumeration inside each qualitative analysis section/subsection
+    analysis_section_buckets: dict[str, list[tuple[int, str]]] = {}
 
     for lineno, raw in enumerate(lines, 1):
         stripped = raw.strip()
         if stripped.startswith("## "):
             current_section = stripped[3:].strip()
+            current_sub = ""
+            if FORBIDDEN_HEADING_RE.search(current_section):
+                errors.append(f"第{lineno}行 禁止的章节标题（防御/边界/审计）: {current_section}")
             if current_section not in {"内容提要", "摘要", "关键词", "参考文献", "References"}:
                 chapter_chars.setdefault(current_section, 0)
+            continue
+        if stripped.startswith("### "):
+            current_sub = stripped[4:].strip()
+            if FORBIDDEN_HEADING_RE.search(current_sub):
+                errors.append(f"第{lineno}行 禁止的小节标题（防御/边界/审计）: {current_sub}")
             continue
         if stripped.startswith("# "):
             continue
@@ -150,15 +184,19 @@ def check_manuscript(work_dir: str | Path, markdown_text: str, references: list[
             body_chars += cnt
             if current_section in chapter_chars:
                 chapter_chars[current_section] += cnt
+            if route == "qualitative" and stripped and not stripped.startswith("|") and _is_analysis_chapter(current_section, outline):
+                bucket_key = f"{current_section} / {current_sub}" if current_sub else current_section
+                analysis_section_buckets.setdefault(bucket_key, []).append((lineno, stripped))
 
         for m in INTERNAL_ID_RE.finditer(raw):
             errors.append(f"第{lineno}行 泄露内部编号: {m.group(0)}")
         for m in AUDIT_GLOBAL_RE.finditer(raw):
-            errors.append(f"第{lineno}行 含禁止的防御/审计套话: {m.group(0)}")
-        in_limit_section = any(tok in current_section for tok in ("方法", "研究设计", "案例", "结论", "讨论"))
+            errors.append(f"第{lineno}行 含禁止的防御/审计/免责套话: {m.group(0)}")
+        # Only conclusion/discussion may briefly mention limitations
+        in_limit_section = any(tok in current_section for tok in ("结论", "讨论"))
         if not in_limit_section:
             for m in AUDIT_NON_LIMIT_RE.finditer(raw):
-                errors.append(f"第{lineno}行 非局限章节含防御表达: {m.group(0)}")
+                errors.append(f"第{lineno}行 非结论章节含防御表达: {m.group(0)}")
         for m in REVIEW_CLICHE_RE.finditer(raw):
             errors.append(f"第{lineno}行 含禁止的贬低/夸大套话: {m.group(0)}")
         if route == "qualitative":
@@ -179,6 +217,19 @@ def check_manuscript(work_dir: str | Path, markdown_text: str, references: list[
                     used_markers.update(resolved)
                 elif any(re.fullmatch(r".{2,80}[,，]\s*(?:18|19|20)\d{2}[a-z]?(?:[,，:：].*)?", p) for p in parts):
                     errors.append(f"第{lineno}行 引文未在 references 中登记: ({cm.group(1)})")
+
+    if route == "qualitative":
+        for bucket_key, paras in analysis_section_buckets.items():
+            num_hits = [ln for ln, txt in paras if QUAL_ANALYSIS_ENUM_NUM_RE.search(txt)]
+            seq_hits = [ln for ln, txt in paras if QUAL_ANALYSIS_ENUM_SEQ_RE.search(txt)]
+            if len(num_hits) >= 2:
+                errors.append(
+                    f"定性经验分析禁止分点贴标签罗列（{bucket_key} 第{num_hits}行连续出现“第一/第二/第三条/种”段落开头）"
+                )
+            if len(seq_hits) >= 2:
+                errors.append(
+                    f"定性经验分析禁止分点平铺罗列（{bucket_key} 第{seq_hits}行连续出现“首先/其次/最后”段落开头）"
+                )
 
     abstract_text = "".join(abstract_lines)
     abstract_chars = len(re.sub(r"\s+", "", abstract_text))
