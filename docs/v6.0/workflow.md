@@ -22,26 +22,32 @@ python socioweave.py topic s08 study_001 --mode formal
 
 每份审查前重新运行 `prepare`。外部文献批次使用 `external_snapshot_v1`，从同阶段第二批起加 `--resume`。独立审查凭证绑定当前请求、响应及文件哈希。新版漏斗登记核心学术问题、经验问句和场域。中间审核记录事实问题、实质论证问题、一般改进建议和证据边界；普通设计或材料缺口不阻断后续工作。需要修改核心问题时保留研究者的学术理由和前后对照。真实性与诚信疑点须提出可以复核的依据。正式终审判断学术价值、材料可行性与结论边界，并满足标准社会学门禁。只有状态达到 `s08_ready` 才执行冻结。材料待核或检索缺额时，保留原运行、批次与检查点。
 
-## 冻结后的定性链
+## 冻结后的默认写作链（v016 / 写作b.3，直连选题）
 
-设计审查前按材料接口取得初步可行性证据。S08 后核对理论来源与竞争解释，取得独立理论审查凭证，再按框架定向采集。V15 方案独审通过后进入 V14，按章起草、审查与程序合成，完成全文复核后导出。每阶段沿用同一运行 ID。
+S08 冻结完成（并按需完成 `06` 阶段定量或定性材料整理）后，默认进入 **`07_三稿独立写作/v016_第16版`**（原 `写作b.3` 极简流程）：只读接入上游已冻结选题并自动剥离后台审计字段 → 依据[语言库与结构库要求](../../语言库与结构库要求.md)按模块选定结构并出细纲 → 按语言库成文并执行纯程序底线校验（默认不再运行易制造防御性口吻的大模型文本审查）→ 严格按《中国社会科学》版式导出 DOCX。
+
+可在 S08 冻结时直接追加 `--start-writing` 一键启动写作准备，或在冻结后单独调用 `write start`：
 
 ```powershell
+# 方式一：冻结选题并立即生成写作细纲请求
+python socioweave.py topic s08 study_001 --mode formal --start-writing
+
+# 方式二：从已冻结选题（或完成 06 定性材料采集后）接入默认写作流程
 $run = '00_项目控制/v009_第9版/runs_candidate/study_001'
 python socioweave.py qual --run $run --attempt attempt_001 --conversion conversion.json --framework framework.json --theory-review REVIEW_DIR
 python socioweave.py qual --run $run --attempt attempt_001 --matrix findings.json
-python '00_项目控制/v009_第9版/tools/resume_writing.py' study_001 --mode formal --attempt attempt_001
-python socioweave.py write status --s08-run $run
-python socioweave.py write prepare --s08-run $run
-python socioweave.py write run --s08-run $run
-python socioweave.py write validate --attempt ATTEMPT_PATH
-python socioweave.py write export --attempt ATTEMPT_PATH
+
+python socioweave.py write start study_001 --mode formal --target-words 18000
+python socioweave.py write status study_001
+python socioweave.py write save-outline --work-dir runs/writing_v016/study_001 --outline-json outline.json
+python socioweave.py write draft-request --work-dir runs/writing_v016/study_001
+python socioweave.py write save-draft --work-dir runs/writing_v016/study_001 --manuscript-md manuscript.md --references-json references.json
+python socioweave.py write typeset --work-dir runs/writing_v016/study_001
 ```
 
-写作状态允许时才启动草稿或导出。默认同时交付 Markdown 和《中国社会科学》体例的 DOCX，不需添加 `--word`。可用 `--word author_date` 选用作者—年份模板。
-默认模板落实 A4、小四宋体正文、36 字×35 行、带圈上标与逐页重启的原生脚注、五号仿宋注文。标题层级字号、Times New Roman、表格样式和页码为项目排版约定。保留原稿已有中英文题名、摘要和关键词，程序不会补写缺失的英文元信息、著录事实或引文页码。
+默认模板落实 A4、小四宋体正文、36 字×35 行、带圈上标与逐页重启的原生脚注、五号仿宋注文与规范三线表。标题层级字号、Times New Roman、表格样式和页码为项目排版约定。保留原稿已有中英文题名、摘要和关键词，程序不会补写缺失的英文元信息、著录事实或引文页码。
 [官方投稿须知](https://sscp.cssn.cn/tzgg/202502/t20250227_5849425.shtml) · [2026 修订引文注释规定](https://sscp.cssn.cn/tzgg/202502/W020260706368765716569.pdf)
 
-`ATTEMPT_PATH` 使用本次写作输出的实际路径。理论修订需要重新独审并按新有效版本接续。定量分支沿用 [06 定量分析契约](../../06_数据方法与分析/v004_第4版/模块说明.md)，真实定量交接仍待验收。
+旧版 V15/V14 写作链路保留在 `write-legacy` 与 `plan` 入口中供兼容回溯使用（`python socioweave.py write-legacy status --s08-run $run`）。定量分支沿用 [06 定量分析契约](../../06_数据方法与分析/v004_第4版/模块说明.md)。
 
 [离线验收与案例状态](README.md)

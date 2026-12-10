@@ -21,11 +21,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 V009_TOOLS = ROOT / "00_项目控制" / "v009_第9版" / "tools"
 V014_TOOLS = ROOT / "07_三稿独立写作" / "v014_第14版" / "tools"
+V016_TOOLS = ROOT / "07_三稿独立写作" / "v016_第16版" / "tools"
 
 MODULE_ENTRYPOINTS = {
     "topic": V009_TOOLS / "staged_topic.py",
     "qual": ROOT / "06_数据方法与分析" / "v005_第5版" / "tools" / "qual_materials.py",
-    "write": V014_TOOLS / "stage07.py",
+    "write": V016_TOOLS / "pipeline_b.py",
+    "write-legacy": V014_TOOLS / "stage07.py",
     "plan": ROOT / "07_三稿独立写作" / "v015_第15版" / "tools" / "writing_plan.py",
     "validate": ROOT / "00_项目控制" / "v005_第5版" / "tools" / "project.py",
 }
@@ -140,10 +142,12 @@ def run_offline_demo() -> int:
     print("\n[3/4] Writing Quality Gate (V14 L06 Defensive-Prose Detector):")
     print("  - Sample text flagged count:", len(hits), "| rules:", sorted({h.get("code") or h.get("rule_id") or "L06" for h in hits}))
 
-    # 4. Run v009 core test suite (38 tests)
-    print("\n[4/4] Running Core v009 Test Suite (including 6.0C light review & incubator):")
-    loader = unittest.TestLoader()
-    suite = loader.discover(str(ROOT / "00_项目控制" / "v009_第9版" / "tests"))
+    # 4. Run v009 core test suite + v016 default writing pipeline tests
+    print("\n[4/4] Running Core v009 & Default v016 Writing Test Suites:")
+    suite = unittest.TestSuite([
+        unittest.TestLoader().discover(str(ROOT / "00_项目控制" / "v009_第9版" / "tests")),
+        unittest.TestLoader().discover(str(ROOT / "07_三稿独立写作" / "v016_第16版" / "tests")),
+    ])
     result = unittest.TextTestRunner(verbosity=1).run(suite)
     print(f"\nDemo Summary: {result.testsRun} core tests run, {len(result.failures)} failures, {len(result.errors)} errors.")
     return 0 if result.wasSuccessful() else 1
@@ -176,8 +180,9 @@ def main(argv: list[str] | None = None) -> int:
     for name, desc in [
         ("topic", "转发至 v009 选题与 6.0C 单次轻审控制器 (staged_topic.py)"),
         ("qual", "转发至 06/v005 定性材料采集与证据矩阵工具 (qual_materials.py)"),
-        ("write", "转发至 07/v014 结构化写作与实质复核引擎 (stage07.py)"),
-        ("plan", "转发至 07/v015 写作规划与章节检验工具 (writing_plan.py)"),
+        ("write", "转发至 07/v016 默认极简写作与《中国社会科学》排版流程 (pipeline_b.py，原写作b.3)"),
+        ("write-legacy", "转发至旧版 07/v014 写作引擎 (stage07.py，兼容保留)"),
+        ("plan", "转发至旧版 07/v015 写作规划与章节检验工具 (writing_plan.py，兼容保留)"),
         ("validate", "转发至 TRACE 框架完整性校验工具 (project.py)"),
     ]:
         p = sub.add_parser(name, help=desc, add_help=False)

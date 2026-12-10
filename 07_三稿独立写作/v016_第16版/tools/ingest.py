@@ -17,6 +17,32 @@ MODULE_DIR = Path(__file__).resolve().parents[1]
 SPEC_FILE = ROOT / "语言库与结构库要求.md"
 STRUCTURE_LIB = MODULE_DIR / "libraries/structure_library.json"
 LANGUAGE_LIB = MODULE_DIR / "libraries/language_library.json"
+V009_DIR = ROOT / "00_项目控制" / "v009_第9版"
+
+
+def resolve_topic_run(run_id_or_path: str | Path, *, mode: str = "formal") -> Path:
+    """Resolve an upstream frozen topic run from either a directory path or a v009 run_id."""
+    raw = Path(run_id_or_path)
+    if raw.is_dir() and (raw / "s08_topic.json").is_file():
+        return raw.resolve()
+    candidates = []
+    if mode == "dev":
+        candidates.extend([V009_DIR / "runs_dev" / str(run_id_or_path), V009_DIR / "runs_candidate" / str(run_id_or_path)])
+    else:
+        candidates.extend([V009_DIR / "runs_candidate" / str(run_id_or_path), V009_DIR / "runs_dev" / str(run_id_or_path)])
+    for cand in candidates:
+        if cand.is_dir() and (cand / "s08_topic.json").is_file():
+            return cand.resolve()
+    if raw.is_dir():
+        raise FileNotFoundError(f"Directory exists but is missing frozen s08_topic.json: {raw.resolve()}")
+    searched = ", ".join(str(c) for c in candidates)
+    raise FileNotFoundError(f"Could not locate frozen topic run '{run_id_or_path}' (searched: {searched})")
+
+
+def default_work_dir(source_dir: str | Path) -> Path:
+    """Return an isolated writing workspace outside the read-only upstream topic run."""
+    run_id = Path(source_dir).resolve().name
+    return (ROOT / "runs" / "writing_v016" / run_id).resolve()
 
 AUDIT_STRIP_KEYS = {
     "unresolved",

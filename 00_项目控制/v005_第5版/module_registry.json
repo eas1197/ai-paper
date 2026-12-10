@@ -91,9 +91,9 @@
     },
     {
       "module_id": "07",
-      "path": "07_三稿独立写作/v014_第14版",
-      "version": 14,
-      "entrypoint": "tools/stage07.py",
+      "path": "07_三稿独立写作/v016_第16版",
+      "version": 16,
+      "entrypoint": "tools/pipeline_b.py",
       "depends_on": [
         "02",
         "03",

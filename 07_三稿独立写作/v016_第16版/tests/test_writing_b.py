@@ -15,6 +15,7 @@ if str(TOOLS_DIR) not in sys.path:
 from ingest import ingest_candidate_run, load_json  # noqa: E402
 from outline_b import build_outline_request, save_outline, validate_outline  # noqa: E402
 from draft_b import build_draft_request, check_manuscript, save_draft  # noqa: E402
+from pipeline_b import inspect_status, start_from_topic  # noqa: E402
 from typeset_b import typeset_work_dir  # noqa: E402
 
 
@@ -304,6 +305,21 @@ class WritingB3PipelineTest(unittest.TestCase):
             self.assertTrue(any("可见分工" in e for e in report["errors"]), report["errors"])
             self.assertTrue(any("分点贴标签罗列" in e for e in report["errors"]), report["errors"])
             self.assertTrue(any("元话语或讲课式口语过渡" in e for e in report["errors"]), report["errors"])
+
+    def test_start_from_topic_direct_handoff(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            src = _make_fake_upstream(tmp_path)
+            work = tmp_path / "writing_out"
+            started = start_from_topic(src, work_dir=work, target_words=16000)
+            self.assertEqual(started["status"], "outline_ready")
+            self.assertEqual(started["pipeline"], "v016_writing_b3")
+            self.assertTrue((work / "clean_brief.json").is_file())
+            self.assertTrue((work / "outline_request.json").is_file())
+            # Upstream directory stays untouched
+            self.assertFalse((src / "outline_request.json").exists())
+            st = inspect_status(work)
+            self.assertEqual(st["status"], "outline_ready")
 
 
 if __name__ == "__main__":

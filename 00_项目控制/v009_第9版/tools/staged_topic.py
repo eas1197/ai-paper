@@ -1350,7 +1350,15 @@ def main():
     parser.add_argument("--report", type=Path)
     parser.add_argument("--external-batch", type=Path)
     parser.add_argument("--literature-allocation", type=Path)
+    parser.add_argument("--start-writing", action="store_true",
+                        help="With s08: immediately hand off frozen topic to default v016 writing pipeline")
+    parser.add_argument("--writing-work-dir", type=Path,
+                        help="Optional output workspace when using --start-writing")
     args = parser.parse_args()
+    if args.start_writing and args.command != "s08":
+        parser.error("--start-writing is only accepted with s08")
+    if args.writing_work_dir and not args.start_writing:
+        parser.error("--writing-work-dir requires --start-writing")
     if args.literature_allocation and args.command != "init":
         parser.error("--literature-allocation is only accepted at init")
     if args.review_policy is not None and args.command != "init":
@@ -1419,6 +1427,20 @@ def main():
             record_issue_plan(work, state, load(args.report))
         elif args.command == "s08":
             freeze(work, state)
+            v016_tools = ROOT / "07_三稿独立写作" / "v016_第16版" / "tools"
+            handoff = {
+                "default_pipeline": "07_三稿独立写作/v016_第16版",
+                "command": f"python socioweave.py write start {args.run_id} --mode {args.mode}",
+                "legacy_command": f'python socioweave.py write-legacy status --s08-run "{work}"',
+            }
+            if args.start_writing:
+                if str(v016_tools) not in sys.path:
+                    sys.path.insert(0, str(v016_tools))
+                from pipeline_b import start_from_topic
+                handoff["started"] = start_from_topic(
+                    work, mode=args.mode, work_dir=args.writing_work_dir
+                )
+            result = dict(state, writing_handoff=handoff)
         elif args.command == "prepare":
             result = prepare(work, state)
         if args.command not in {"status", "prepare"}:
