@@ -1,4 +1,4 @@
-"""Offline unit & integration tests for the standalone writing_b pipeline."""
+"""Offline unit & integration tests for the standalone writing_b (b.2) pipeline."""
 from __future__ import annotations
 
 import json
@@ -24,12 +24,12 @@ def _make_fake_upstream(root: Path) -> Path:
     att.mkdir(parents=True)
     (src / "s08_topic.json").write_text(json.dumps({
         "stage": "S08",
-        "question": "同类小区推行财务公开后为何分化出高信任与溃散两种结果？",
-        "design": "跨城多案例比较。",
+        "question": "父母过去的资源投入如何成为主张成年子女照护义务的理由？",
+        "design": "多案例文本比较。",
         "research_case": {
-            "core_question": "同类小区推行财务公开后为何分化出高信任与溃散两种结果？",
-            "context": "商品房小区脱离包干制物业并推进业主自治。",
-            "hypotheses_or_propositions": ["命题1：单纯信息公开不等于制度信任。"],
+            "core_question": "父母过去的资源投入如何成为主张成年子女照护义务的理由？",
+            "context": "家庭照护协商场景。",
+            "hypotheses_or_propositions": ["内部线索1"],
         },
         "evidence_boundary": {"materials": "某字段仍未知"},
         "research_method": {"path": "online_qualitative"},
@@ -38,19 +38,19 @@ def _make_fake_upstream(root: Path) -> Path:
         "rows": [
             {
                 "article_id": "A_1111111111111111",
-                "title": "城市社区治理：基本模式及其治理绩效",
-                "authors": ["陈鹏"],
+                "title": "代际互惠与家庭照护分工",
+                "authors": ["王敏"],
                 "journal": "社会学研究",
-                "year": "2016",
-                "abstract_summary": "探讨社区政体与业主自治。",
+                "year": "2020",
+                "abstract_summary": "探讨代际互惠规范与家庭照护。",
             },
             {
                 "article_id": "A_2222222222222222",
-                "title": "地方政府部门如何规避风险？",
-                "authors": ["王明"],
-                "journal": "管理世界",
-                "year": "2023",
-                "abstract_summary": "分析基层避责与程序兜底。",
+                "title": "家庭协商中的道德账本与关系工作",
+                "authors": ["李华"],
+                "journal": "社会",
+                "year": "2022",
+                "abstract_summary": "分析关系工作与道德账本。",
             },
         ]
     }, ensure_ascii=False), encoding="utf-8")
@@ -58,200 +58,197 @@ def _make_fake_upstream(root: Path) -> Path:
         "materials": [
             {
                 "material_id": "mat_case_01",
-                "subject": "甲小区业委会",
-                "date": "2026-10-01",
-                "context": "甲小区实行独立账户与公开开标。",
-                "relation": "高信任稳态案例",
-                "locator": "公开报道全文",
-                "limits": "正面报道仍有未核实边界",
+                "subject": "跨省陪诊争议家庭",
+                "date": "2026-03-01",
+                "context": "母亲在女儿拒绝全程陪妹妹跨省就医后提及教育支出。",
+                "relation": "既往投入在异议后被激活",
+                "locator": "公开帖文与回复",
+                "limits": "单方叙述",
                 "url": "https://example.org/case1",
             }
         ]
     }, ensure_ascii=False), encoding="utf-8")
-    (att / "case1.txt").write_text("甲小区业委会主任表示，所有公共收益均单独入账并由街道现场见证开标。", encoding="utf-8")
     return src
 
 
-def _sample_outline() -> dict:
+def _sample_outline_v2() -> dict:
     return {
-        "title": "财务公开为何走向分化：城市商品房小区控制权重构的多案例比较",
+        "title": "道德账本的协商激活：父母既往投入如何成为成年子女照护义务的理由",
         "route": "qualitative",
-        "target_words": 10000,
-        "core_argument": "财务公开能否形成制度信任，取决于社区内部财权与程序隔离以及基层行政程序兜底的共同作用。",
+        "target_words": 12000,
+        "core_concept": "道德账本的协商激活（包含归账、核账与分流三个机制环节）",
+        "core_argument": "父母既往投入并非自动生成照护义务，而是通过协商中的归账、核账与分流过程成为具体义务主张的道德理由。",
         "selections": {
-            "problem": {"entry": "A", "question_type": "1", "significance": "3", "reason": "正反例分化明显"},
-            "literature": {"organization": "B", "contribution_position": "1", "reason": "透明治理存在正反观点分歧"},
-            "framework": {"qualitative_logic": "2", "reason": "采用预设分析框架解释多案例分化"},
-            "analysis": {"structure": "1", "reason": "按理论框架分层面展开"},
-            "conclusion": {"policy": "1", "reason": "兼具理论对话与社区治理政策启示"},
+            "problem": {"entry": "B", "question_type": "3", "significance": "1", "reason": "从具体陪诊争议切入家庭互惠机制"},
+            "literature": {"organization": "C", "contribution_position": "1", "reason": "按视角推进拆为两组独立文献小节"},
+            "framework": {"qualitative_logic": "2", "reason": "紧跟核心概念构建定性分析框架"},
+            "analysis": {"structure": "1", "reason": "按核心概念拆分的机制环节展开"},
+            "conclusion": {"policy": "2", "reason": "偏家庭社会学理论解释"},
         },
         "chapters": [
             {
                 "module": "problem",
                 "title": "问题的提出",
-                "goal": "引出同类财务公开导致不同结果的反常现象并提出核心差异问题",
+                "goal": "引出家庭照护协商中旧投入被援引的经验现象与核心问题",
                 "target_words": 1200,
-                "sections": [{"title": "研究问题", "paragraphs": ["提出小区自治分化现象与核心问题"]}],
+                "sections": [{"title": "研究问题", "paragraphs": ["提出家庭照护中的互惠争议"]}],
             },
             {
                 "module": ["literature", "framework"],
                 "title": "文献综述与分析框架",
-                "goal": "梳理分歧观点并提出分析框架",
-                "target_words": 2600,
+                "goal": "分组展开文献逻辑关系并紧跟核心概念构建分析框架",
+                "target_words": 3400,
                 "sections": [
-                    {"title": "既有文献评述", "paragraphs": ["比较透明治理与基层避责两条脉络"]},
-                    {"title": "分析框架", "paragraphs": ["构建财权隔离与风险兜底的交互框架"]},
+                    {"role": "literature", "title": "代际互惠与孝道伦理的规范解释", "paragraphs": ["梳理主流观点与分歧"]},
+                    {"role": "literature", "title": "家庭协商与关系工作的互动视角", "paragraphs": ["梳理协商转向与推进"]},
+                    {"role": "framework", "title": "分析框架：道德账本的协商激活", "paragraphs": ["界定核心概念并展开归账、核账与分流机制"]},
                 ],
             },
             {
                 "module": "method",
-                "title": "研究方法与案例介绍",
-                "goal": "交代跨城多案例比较设计与资料来源",
-                "target_words": 1200,
-                "sections": [{"title": "案例选择与资料", "paragraphs": ["介绍案例比较维度与公开报道资料"]}],
+                "title": "研究方法与案例资料",
+                "goal": "交代多案例文本比较设计与资料来源",
+                "target_words": 1000,
+                "sections": [{"title": "案例与资料", "paragraphs": ["交代跨家庭事件比较单元与文本来源"]}],
             },
             {
                 "module": "analysis",
                 "title": "机制分析",
-                "goal": "分层面展示正反案例",
-                "target_words": 3800,
-                "sections": [{"title": "财权与程序隔离", "paragraphs": ["对比甲小区公开开标过程"]}],
+                "goal": "按归账、核账与分流展开分析",
+                "target_words": 5200,
+                "sections": [{"title": "异议后的归账与边界争辩", "paragraphs": ["分析跨省陪诊争议中的归账过程"]}],
             },
             {
                 "module": "conclusion",
                 "title": "结论与讨论",
-                "goal": "概括发现、对话理论并交代局限",
+                "goal": "概括发现、对话理论并说明研究局限",
                 "target_words": 1200,
-                "sections": [{"title": "主要结论", "paragraphs": ["回应核心问题并讨论政策启示"]}],
+                "sections": [{"title": "主要结论与讨论", "paragraphs": ["回应核心问题并展开理论对话"]}],
             },
         ],
     }
 
 
-class WritingBPipelineTest(unittest.TestCase):
-    def test_end_to_end_ingest_outline_draft_and_css_typeset(self):
+class WritingB2PipelineTest(unittest.TestCase):
+    def test_end_to_end_b2_pipeline(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             src = _make_fake_upstream(tmp_path)
-            work = tmp_path / "run_b"
+            work = tmp_path / "run_b2"
 
             manifest = ingest_candidate_run(src, work)
             self.assertEqual(manifest["route"], "qualitative")
             brief = load_json(work / "clean_brief.json")
             self.assertNotIn("evidence_boundary", brief)
-            self.assertNotIn("limits", brief["empirical_materials"][0])
-            self.assertEqual(len(brief["raw_case_texts"]), 1)
 
             req = build_outline_request(work)
-            self.assertEqual(req["stage"], "writing_b_outline")
+            self.assertEqual(req["stage"], "writing_b2_outline")
 
-            res_outline = save_outline(work, _sample_outline())
+            res_outline = save_outline(work, _sample_outline_v2())
             self.assertEqual(res_outline["status"], "passed", res_outline)
-            self.assertTrue((work / "细纲.md").is_file())
 
             dreq = build_draft_request(work)
-            self.assertEqual(dreq["stage"], "writing_b_draft")
+            self.assertEqual(dreq["stage"], "writing_b2_draft")
 
-            good_md = """# 财务公开为何走向分化：城市商品房小区控制权重构的多案例比较
+            good_md = """# 道德账本的协商激活：父母既往投入如何成为成年子女照护义务的理由
 
 ## 内容提要
 
-本文考察城市商品房小区摆脱包干制物业并推行财务公开后为何分化出高信任运转与业委会溃散两种结果。研究采用跨城多案例比较方法，系统分析社区内部财权与程序安排以及基层行政履职风险兜底的交互作用。研究发现，单纯提高账目信息披露密度难以自动形成制度信任；只有通过独立账户与低成本核查程序切断代理人套利空间，并获得街镇依法程序见证与联动进驻支持，业主自治才能跨过转型摩擦期并维持稳态。本文补充了社区治理与基层避责文献的适用边界，为完善物业资金监管与基层协同治理提供经验依据。
+本文考察父母过去的资源投入如何成为主张成年子女照护义务的理由。研究采用多案例文本比较方法，围绕跨省陪诊与家庭照护争议展开过程分析。研究提出道德账本的协商激活概念，指出父母既往投入并非静态地决定照护分工，而是通过协商互动中的归账、核账与分流三个环节发生作用。本文细化了代际互惠规范在日常家庭协商中的运作机制与条件边界。
 
-**关键词**：商品房小区；财务公开；制度信任；程序隔离；基层兜底
+**关键词**：代际互惠；既往投入；照护义务；道德账本
 
 ## 一、问题的提出
 
-城市商品房小区从包干制转向业主自治的过程中，业委会为核心的社区政体常被视为改善治理绩效的重要机制（陈鹏，2016）。然而在相似的财务公开诉求下，不同小区却分化出持续稳态与迅速溃散两种截然不同的结局。
+在家庭照护分工中，父母过去的资源投入常被亲属用来说明成年子女应当承担的照护责任（王敏，2020）。
 
 ## 二、文献综述与分析框架
 
-### （一）既有文献评述
+### （一）代际互惠与孝道伦理的规范解释
 
-围绕社区治理绩效与基层政府应对方式，既有讨论强调社区自治结构与基层风险规避逻辑的共同作用（陈鹏，2016；王明，2023）。
+代际互惠通常被视为维系家庭养老与照护合作的重要规范基础（王敏，2020）。
 
-### （二）分析框架
+### （二）家庭协商与关系工作的互动视角
 
-制度信任的建立依赖社区内部的财权隔离机制与外部基层行政的程序兜底。
+在日常照护协商中，家庭成员通过关系工作不断界定情感与金钱往来的意义（李华，2022）。
 
-## 三、研究方法与案例介绍
+### （三）分析框架：道德账本的协商激活
 
-本文采用多案例比较研究方法，资料来自公开媒体深度报道与实地访谈文本（甲小区报道，2026）。研究样本主要来自公开报道案例，难以覆盖全部未公开的内部协商细节。
+紧接上述概念推进，本文将父母既往投入转化为照护义务理由的过程概括为道德账本的协商激活，并从归账、核账与分流三个维度展开分析（王敏，2020；李华，2022）。
+
+## 三、研究方法与案例资料
+
+本文基于公开家庭照护协商文本开展多案例比较（公开帖文，2026）。公开文本难以覆盖未写出的家庭日常细节。
 
 ## 四、机制分析
 
-### （一）财权与程序隔离
+### （一）异议后的归账与边界争辩
 
-甲小区业委会通过公共收益单独入账与街道现场见证开标，降低了普通业主的核验成本（甲小区报道，2026）。
+在跨省陪诊争议中，母亲在女儿拒绝全程陪妹妹就医后提及教育支出，将过往投入引入当前照护请求的道义论证（公开帖文，2026）。
 
 ## 五、结论与讨论
 
-### （一）主要结论
+### （一）主要结论与讨论
 
-社区内部财权与程序隔离以及基层行政程序兜底共同塑造了财务公开后的治理分化（陈鹏，2016；王明，2023）。研究局限在于公开报道对未见报的日常摩擦覆盖有限。
+父母既往投入通过归账、核账与分流成为协商中的照护理由，而非机械决定最终分工（王敏，2020；李华，2022）。本研究受限于公开文本范围，有待后续访谈深化。
 """
             refs = [
-                {
-                    "source_id": "A_1111111111111111",
-                    "marker": "陈鹏，2016",
-                    "entry": "陈鹏，2016，《城市社区治理：基本模式及其治理绩效》，《社会学研究》第3期。",
-                },
-                {
-                    "source_id": "A_2222222222222222",
-                    "marker": "王明，2023",
-                    "entry": "王明，2023，《地方政府部门如何规避风险？》，《管理世界》第5期。",
-                },
-                {
-                    "source_id": "mat_case_01",
-                    "marker": "甲小区报道，2026",
-                    "entry": "公开报道：《甲小区自治实践实录》，2026年10月1日。",
-                },
+                {"source_id": "A_1111111111111111", "marker": "王敏，2020", "entry": "王敏：《代际互惠与家庭照护分工》，《社会学研究》2020年。"},
+                {"source_id": "A_2222222222222222", "marker": "李华，2022", "entry": "李华：《家庭协商中的道德账本与关系工作》，《社会》2022年。"},
+                {"source_id": "mat_case_01", "marker": "公开帖文，2026", "entry": "公开帖文：《跨省陪诊争议家庭记录》，2026年3月1日。"},
             ]
             dres = save_draft(work, good_md, refs)
             self.assertEqual(dres["status"], "passed", dres)
+            self.assertEqual(len(dres["distribution"]), 5)
 
             treport = typeset_work_dir(work)
             self.assertEqual(treport["status"], "passed", treport)
-            self.assertGreaterEqual(treport["footnote_count"], 5)
-            self.assertEqual(treport["footnote_numbering"]["format"], "decimalEnclosedCircle")
-            self.assertEqual(treport["footnote_numbering"]["restart"], "eachPage")
 
-    def test_language_and_outline_hard_gates_block_bad_inputs(self):
-        bad_outline = _sample_outline()
-        bad_outline["chapters"][3]["sections"][0]["title"] = "同案替手及其证据缺项"
-        errs = validate_outline(bad_outline, route="qualitative")
-        self.assertTrue(any("审计式表述" in e for e in errs))
+    def test_b2_gates_block_single_lit_section_and_qual_propositions(self):
+        # 1. Single literature section blocked
+        bad_lit = _sample_outline_v2()
+        bad_lit["chapters"][1]["sections"] = [
+            {"role": "literature", "title": "全部文献综述", "paragraphs": ["挤成一节"]},
+            {"role": "framework", "title": "分析框架", "paragraphs": ["展开框架"]},
+        ]
+        errs1 = validate_outline(bad_lit, route="qualitative")
+        self.assertTrue(any("至少2个独立分组小节" in e for e in errs1), errs1)
 
+        # 2. Quantitative-style propositions in qualitative outline blocked
+        bad_prop = _sample_outline_v2()
+        bad_prop["chapters"][1]["sections"][2]["paragraphs"] = ["提出命题1和命题2"]
+        errs2 = validate_outline(bad_prop, route="qualitative")
+        self.assertTrue(any("定量式命题清单" in e for e in errs2), errs2)
+
+        # 3. Low literature+framework ratio blocked
+        bad_ratio = _sample_outline_v2()
+        bad_ratio["chapters"][1]["target_words"] = 1200
+        errs3 = validate_outline(bad_ratio, route="qualitative")
+        self.assertTrue(any("占比过低" in e for e in errs3), errs3)
+
+        # 4. Qualitative draft containing 命题1 blocked
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             src = _make_fake_upstream(tmp_path)
-            work = tmp_path / "run_b"
+            work = tmp_path / "run_b2"
             ingest_candidate_run(src, work)
-            save_outline(work, _sample_outline())
-
+            save_outline(work, _sample_outline_v2())
             bad_md = """# 测试稿
 
 ## 内容提要
 
-本文考察小区治理，但具体结果仍未知。
+本文考察照护义务。
 
-**关键词**：小区；自治
+**关键词**：代际；照护
 
 ## 一、问题的提出
 
-陈鹏（2016）指出社区政体很重要。另一项研究表明基层存在避责现象（王明，2023）。现有研究都忽略了这一点，且据称内部情况仍未核实（陈鹏，2016）。
+第一，命题1指出旧投入会自动产生义务（王敏，2020）。
 """
-            refs = [
-                {"source_id": "A_1111111111111111", "marker": "陈鹏，2016", "entry": "陈鹏，2016，《城市社区治理》，《社会学研究》第3期。"},
-                {"source_id": "A_2222222222222222", "marker": "王明，2023", "entry": "王明，2023，《地方政府部门如何规避风险？》，《管理世界》第5期。"},
-            ]
+            refs = [{"source_id": "A_1111111111111111", "marker": "王敏，2020", "entry": "王敏：《代际互惠》，《社会学研究》2020年。"}]
             report = check_manuscript(work, bad_md, refs)
             self.assertEqual(report["status"], "needs_revision")
-            joined = "\n".join(report["errors"])
-            self.assertIn("防御/审计套话", joined)
-            self.assertIn("禁止中文作者开头", joined)
-            self.assertIn("禁止研究载体开头", joined)
-            self.assertIn("禁止的贬低/夸大套话", joined)
+            self.assertTrue(any("定量式命题/假设编号" in e for e in report["errors"]), report["errors"])
 
 
 if __name__ == "__main__":

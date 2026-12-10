@@ -1,13 +1,13 @@
-"""Stage 2 of writing_b: draft from outline + language_library + deterministic checks.
+"""Stage 2 of writing_b (b.2): draft from outline + language_library + deterministic checks.
 
-No LLM text-review stage (plan_review / independent_review removed by design).
-Only objective deterministic checks are enforced:
+No LLM text-review stage. Deterministic checks enforce:
 - Citation and reference consistency against frozen source ledger
 - No leaked internal IDs
 - No defensive/audit phrasing
 - No author-led or study-led opening sentences
 - No review cliches ("现有研究都忽略了", "本文填补了空白")
-- Basic structure completeness (title, abstract, keywords, headings)
+- In qualitative route: no quantitative-style numbered proposition lists ("命题1/命题2/假设1/H1")
+- Chapter word distribution report
 """
 from __future__ import annotations
 
@@ -28,6 +28,7 @@ REVIEW_CLICHE_RE = re.compile(
     r"现有研究都忽略了|已有研究都忽略了|学界普遍忽略了|本文填补了[^，。；\n]{0,12}空白"
     r"|填补了国内[^，。；\n]{0,12}空白|填补了该领域[^，。；\n]{0,12}空白|错误地认为|错误地使用了"
 )
+QUAL_PROPOSITION_LIST_RE = re.compile(r"命题\s*[1-9一二三四五六七八九十]|假设\s*[1-9一二三四五六七八九十]|\bH[1-9]\b")
 AUTHOR_LED_ZH_RE = re.compile(
     r"(?:^|[。！？；;\n])\s*(?:根据|据|正如|按照|基于)?([一-龥]{2,4}(?:等|、\s*[一-龥]{2,4}|与[一-龥]{2,4})?)[（(](?:18|19|20)\d{2}[a-z]?[）)]"
     r"(?:\s*(?:指出|认为|发现|提出|强调|区分|表明|论证|讨论|分析|界定|概括|总结|考察|研究|证实|揭示|说明))"
@@ -59,19 +60,19 @@ def build_draft_request(work_dir: str | Path) -> dict:
     lang = load_language_library()
 
     instruction = (
-        "请严格按照 outline（已审定细纲）、clean_brief（已冻结的文献与一手案例材料）和 language_library（语言库）撰写完整学术论文。\n"
+        "请严格按照 outline（已审定细纲 b.2）、clean_brief（已冻结的文献与一手案例材料）和 language_library（语言库）撰写完整学术论文。\n"
         "格式要求（适配《中国社会科学》排版）：\n"
         "1. 第一行使用 `# 论文标题`。\n"
         "2. 第二部分使用 `## 内容提要`，撰写 300—450 字提要，概括研究问题、方法与案例、核心发现及理论意义，提要内不加括号引注。\n"
         "3. 紧随其后一行写 `**关键词**：词1；词2；词3；词4`。\n"
         "4. 正文一级标题使用 `## 一、...`，二级标题使用 `### （一）...`，三级标题使用 `#### 1. ...`。\n"
-        "5. 文中引用文献或一手报道材料时，在句末或论点处用括号括注对应的 marker（如`（陈鹏，2016）`），多条用中文分号分隔；"
-        "同时提供结构化 references 数组，每项含 source_id（必须来自冻结文献池、理论池或材料池）、marker（与正文括注一致）和 entry（规范《中国社会科学》页下注条目）。\n"
-        "6. 严格遵守语言库：自然可读、言辞平和、零比喻拟人、零防御/审计套话、零作者/研究载体开头、不编造引文与原话、定性核心发现配一手原话直接引用。\n"
-        "输出 JSON 对象：包含 manuscript（完整 Markdown 正文，末尾不需再重复写参考文献清单，因为中国社会科学采用页下注）和 references（数组）。"
+        "5. 严格遵守细纲的分节与篇幅分布：文献综述按 2–3 个分组小节充分展开组内各种逻辑关系；定性理论框架紧跟核心概念自然推演，禁止写成“命题1、命题2”清单。\n"
+        "6. 文中引用文献或材料时，用括号括注对应 marker（如`（陈鹏，2016）`），多条用中文分号分隔；同时提供结构化 references 数组。\n"
+        "7. 严格遵守语言库：自然可读、言辞平和、零比喻拟人、零防御/审计套话、零作者/研究载体开头、不编造引文与原话。\n"
+        "输出 JSON 对象：包含 manuscript（完整 Markdown 正文，末尾不重复写参考文献清单）和 references（数组）。"
     )
     request = {
-        "stage": "writing_b_draft",
+        "stage": "writing_b2_draft",
         "route": brief["route"],
         "instruction": instruction,
         "language_library": lang,
@@ -91,21 +92,20 @@ def check_manuscript(work_dir: str | Path, markdown_text: str, references: list[
     """Run deterministic bottom-line checks (no LLM review)."""
     work = Path(work_dir).resolve()
     ledger = load_json(work / "source_ledger.json")
+    brief = load_json(work / "clean_brief.json") if (work / "clean_brief.json").is_file() else {}
     outline = load_json(work / "outline.json") if (work / "outline.json").is_file() else {}
+    route = brief.get("route") or outline.get("route") or "qualitative"
 
     errors: list[str] = []
     warnings: list[str] = []
 
-    # 1. Valid frozen source IDs
     valid_ids = {
         row["source_id"]
         for bucket in ("literature", "theories", "materials")
         for row in ledger.get(bucket, [])
     }
 
-    # 2. References table integrity
     marker_map: dict[str, dict] = {}
-    seen_ids: set[str] = set()
     for idx, ref in enumerate(references, 1):
         sid = str(ref.get("source_id", "")).strip()
         marker = str(ref.get("marker", "")).strip(" （）()")
@@ -117,9 +117,7 @@ def check_manuscript(work_dir: str | Path, markdown_text: str, references: list[
         if marker in marker_map:
             errors.append(f"references 存在重复 marker: {marker}")
         marker_map[marker] = ref
-        seen_ids.add(sid)
 
-    # 3. Structural checks
     lines = markdown_text.splitlines()
     non_empty = [ln.strip() for ln in lines if ln.strip()]
     if not non_empty or not non_empty[0].startswith("# "):
@@ -129,9 +127,9 @@ def check_manuscript(work_dir: str | Path, markdown_text: str, references: list[
     if not re.search(r"(?:^|\n)(?:\*\*)?关键词(?:\*\*)?[：:]", markdown_text):
         errors.append("缺少 `关键词：` 行")
 
-    # Extract abstract & section boundaries
     current_section = ""
     abstract_lines: list[str] = []
+    chapter_chars: dict[str, int] = {}
     body_chars = 0
     used_markers: set[str] = set()
 
@@ -139,6 +137,8 @@ def check_manuscript(work_dir: str | Path, markdown_text: str, references: list[
         stripped = raw.strip()
         if stripped.startswith("## "):
             current_section = stripped[3:].strip()
+            if current_section not in {"内容提要", "摘要", "关键词", "参考文献", "References"}:
+                chapter_chars.setdefault(current_section, 0)
             continue
         if stripped.startswith("# "):
             continue
@@ -146,25 +146,24 @@ def check_manuscript(work_dir: str | Path, markdown_text: str, references: list[
             if not re.match(r"^(?:\*\*)?关键词", stripped):
                 abstract_lines.append(stripped)
         elif current_section not in {"参考文献", "References"} and not stripped.startswith("#"):
-            body_chars += len(re.sub(r"\s+", "", stripped))
+            cnt = len(re.sub(r"\s+", "", stripped))
+            body_chars += cnt
+            if current_section in chapter_chars:
+                chapter_chars[current_section] += cnt
 
-        # Check internal ID leaks
         for m in INTERNAL_ID_RE.finditer(raw):
             errors.append(f"第{lineno}行 泄露内部编号: {m.group(0)}")
-
-        # Check audit/defensive language
         for m in AUDIT_GLOBAL_RE.finditer(raw):
             errors.append(f"第{lineno}行 含禁止的防御/审计套话: {m.group(0)}")
         in_limit_section = any(tok in current_section for tok in ("方法", "研究设计", "案例", "结论", "讨论"))
         if not in_limit_section:
             for m in AUDIT_NON_LIMIT_RE.finditer(raw):
                 errors.append(f"第{lineno}行 非局限章节含防御表达: {m.group(0)}")
-
-        # Check review cliches
         for m in REVIEW_CLICHE_RE.finditer(raw):
             errors.append(f"第{lineno}行 含禁止的贬低/夸大套话: {m.group(0)}")
-
-        # Check author-led / study-led openings
+        if route == "qualitative":
+            for m in QUAL_PROPOSITION_LIST_RE.finditer(raw):
+                errors.append(f"第{lineno}行 定性论文禁止定量式命题/假设编号写法: {m.group(0)}")
         for m in AUTHOR_LED_ZH_RE.finditer(raw):
             errors.append(f"第{lineno}行 禁止中文作者开头: {m.group(0).strip()}")
         for m in AUTHOR_LED_EN_RE.finditer(raw):
@@ -172,7 +171,6 @@ def check_manuscript(work_dir: str | Path, markdown_text: str, references: list[
         for m in STUDY_LED_RE.finditer(raw):
             errors.append(f"第{lineno}行 禁止研究载体开头: {m.group(0).strip()}")
 
-        # Check citations in text
         if current_section not in {"内容提要", "摘要", "参考文献", "References"}:
             for cm in CITATION_RE.finditer(raw):
                 parts = [p.strip() for p in re.split(r"[；;]", cm.group(1)) if p.strip()]
@@ -187,23 +185,25 @@ def check_manuscript(work_dir: str | Path, markdown_text: str, references: list[
     if abstract_chars < 220 or abstract_chars > 550:
         warnings.append(f"内容提要字数为 {abstract_chars} 字（建议 300–450 字）")
 
-    # Check unused references
     unused = sorted(set(marker_map) - used_markers)
     if unused:
         errors.append(f"references 中存在正文未引用的条目: {'、'.join(unused)}")
 
-    # Check outline chapter count match (advisory warning if different)
-    h2_headings = [
-        ln.strip()[3:].strip()
-        for ln in lines
-        if ln.strip().startswith("## ")
-        and ln.strip()[3:].strip() not in {"内容提要", "摘要", "关键词", "参考文献", "References"}
-    ]
+    h2_headings = list(chapter_chars.keys())
     expected_chapters = len(outline.get("chapters", []))
     if expected_chapters and len(h2_headings) != expected_chapters:
         warnings.append(f"正文章节数({len(h2_headings)})与细纲章节数({expected_chapters})不同")
 
-    report = {
+    distribution = [
+        {
+            "chapter": title,
+            "chars": cnt,
+            "ratio_pct": round(cnt / body_chars * 100, 1) if body_chars else 0.0,
+        }
+        for title, cnt in chapter_chars.items()
+    ]
+
+    return {
         "status": "passed" if not errors else "needs_revision",
         "errors": errors,
         "warnings": warnings,
@@ -214,9 +214,9 @@ def check_manuscript(work_dir: str | Path, markdown_text: str, references: list[
             "references_total": len(references),
             "references_cited": len(used_markers),
         },
+        "distribution": distribution,
         "headings": h2_headings,
     }
-    return report
 
 
 def save_draft(work_dir: str | Path, markdown_text: str, references: list[dict]) -> dict:
