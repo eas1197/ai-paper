@@ -9,7 +9,26 @@ PROFILES = {
 }
 DEFAULT_PROFILE = "china_social_sciences"
 CITATION = re.compile(r"[（(]([^（）()]+)[）)]([。；，、！？.!?]?)")
+CITATION_LOCATOR = re.compile(
+    r"^(?P<base>.+?)\s*(?:[,，:：]\s*(?P<zh>第\s*\d+(?:[—–\-]\d+)?\s*页)|[,，]\s*(?P<en>p{1,2}\.\s*\d+(?:[—–\-]\d+)?)|[:：]\s*(?P<num>\d+(?:[—–\-]\d+)?))$",
+    re.I,
+)
 NUMERALS = "一二三四五六七八九十"
+
+
+def _resolve_citation_key(key, entries):
+    if key in entries:
+        return key, ""
+    matched = CITATION_LOCATOR.fullmatch(key)
+    if matched:
+        base = matched.group("base").strip()
+        if base in entries:
+            if matched.group("zh"):
+                return base, matched.group("zh").replace(" ", "")
+            if matched.group("en"):
+                return base, matched.group("en").strip()
+            return base, f"第{matched.group('num')}页"
+    return None
 
 
 def reference_text(row, repeated):
@@ -151,12 +170,17 @@ def export_word(markdown, destination, profile=DEFAULT_PROFILE, references=()):
 
         footnote_run()
         footnote_run(" ")
-        for index, key in enumerate(keys):
+        for index, item in enumerate(keys):
+            key, locator = item if isinstance(item, tuple) else (item, "")
             if index:
                 footnote_run("；")
             row = entries[key]
             entry = reference_text(row, key in seen)
             seen.add(key)
+            if locator and locator not in entry:
+                entry = entry.rstrip("。.")
+                sep = "，" if re.search(r"[\u3400-\u9fff]", entry) else ", "
+                entry = f"{entry}{sep}{locator}"
             if index < len(keys) - 1:
                 entry = entry.rstrip("。.")
             elif not entry.endswith(("。", ".", "！", "？")):
@@ -175,9 +199,10 @@ def export_word(markdown, destination, profile=DEFAULT_PROFILE, references=()):
         if notes is not None and citing:
             for match in CITATION.finditer(text):
                 groups = [item.strip() for item in re.split(r"[；;]", match[1])]
-                if all(key in entries for key in groups):
+                resolved = [_resolve_citation_key(key, entries) for key in groups]
+                if all(item is not None for item in resolved):
                     add_inline(paragraph, text[cursor:match.start()] + match[2])
-                    add_note(paragraph, groups)
+                    add_note(paragraph, resolved)
                     cursor = match.end()
                 elif any(re.fullmatch(r".{2,90}[,，]\s*(?:18|19|20)\d{2}[a-z]?", key) for key in groups):
                     raise ValueError(f"无法对应页下注的引证 {match[1]}")
