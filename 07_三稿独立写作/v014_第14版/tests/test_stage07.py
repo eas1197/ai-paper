@@ -80,7 +80,7 @@ class WritingTest(unittest.TestCase):
                                                 prepared["paragraph_plan_id"], sha(prepared["writing_task"]))
                 rules = task["writing_requirements"]
                 self.assertEqual(rules["sha256"], sha(rules["path"]))
-                self.assertIn("全文不写自我反驳", rules["text"])
+                self.assertIn("学术写作原则", rules["text"])
                 request = load(request_path)
                 draft = request["drafts"]["A"]
                 draft["pack_id"] = p["pack_id"]
@@ -95,6 +95,19 @@ class WritingTest(unittest.TestCase):
                 attempt = Path(result["attempt_path"])
                 review = load(attempt / "drafts/A/quality_review_request.json")
                 self.assertEqual(review["technical_errors"], [])
+                self.assertEqual(review["length_report"]["target"], 14000)
+                self.assertEqual(review["length_report"]["minimum"], 1301)
+                self.assertEqual(review["length_report"]["maximum"], 19999)
+                outline = load(outline_file)
+                write(outline_file, dict(outline, body_length_target=14000))
+                strict_plan = stage07.prepare(p, outline_file)
+                draft["paragraph_plan_id"] = strict_plan["paragraph_plan_id"]
+                write(request_path, request)
+                too_short = stage07.execute(p)
+                self.assertTrue(any("有效正文总量" in error for error in too_short["errors"]))
+                draft["paragraph_plan_id"] = prepared["paragraph_plan_id"]
+                write(outline_file, outline)
+
                 with self.assertRaises(ValueError):
                     stage07.export(attempt)
                 write(run / "review.json", dict(review, decision="accepted", reviewer="技术测试夹具",
@@ -253,7 +266,7 @@ class WritingTest(unittest.TestCase):
         result = "fixture-result"
         core = [{"paper_id": f"fixture-{i}"} for i in range(25)]
         stage04 = {"core": core, "dialogue": core, "papers": [{"paper_id": paper}], "documents": [],
-                   "evidence": [{"evidence_id": evidence, "paper_id": paper}]}
+                   "evidence": [{"evidence_id": evidence, "paper_id": paper, "locator": "p.45"}]}
         stage04["views"] = [{"view_id": "fixture-view", "relation_ids": ["fixture-relation"],
                              "core_paper_ids": [core[0]["paper_id"]]}]
         stage04["relations"] = [{"relation_id": "fixture-relation", "read_basis": "fulltext"}]
@@ -314,6 +327,45 @@ class WritingTest(unittest.TestCase):
                      "checks": checks, "paragraph_review": style_review,
                      "references": [{"reference_id": paper, "marker": marker, "entry": entry}]}}})
         return path
+
+    def test_quantitative_plan_propagates_argument_locators_lengths_and_narrative_citations(self):
+        with tempfile.TemporaryDirectory(dir=MODULE / "tests") as folder:
+            run = Path(folder).resolve()
+            request_path = self.fixture(run)
+            with patch.object(stage07, "run_directory", return_value=run):
+                plan = stage07.plan({"run_id": run.name, "input": str(request_path)})
+                self.assertEqual(plan["status"], "ready", plan["errors"])
+                prepared = stage07.prepare(plan)
+                task = load(prepared["writing_task"])
+                self.assertEqual(len(task["shared_style_principles"]), 2)
+                outline_file = self.outline(request_path, plan["pack_id"])
+                outline = load(outline_file)
+                outline["answer_strategy"] = "比较不同组别差异并解释机制。"
+                write(outline_file, outline)
+                compiled = load(stage07.prepare(plan, outline_file)["paragraph_task"])
+                self.assertEqual(compiled["answer_strategy"], "比较不同组别差异并解释机制。")
+                self.assertEqual(len(compiled["shared_style_principles"]), 2)
+                self.assertEqual(len(compiled["section_sequence"]), 6)
+                intro_task = next(row for row in compiled["paragraphs"] if row["section"] == "I")
+                self.assertEqual(intro_task["source_material"]["evidence_ids"][0]["locator"], "p.45")
+                self.assertIn("section_length", intro_task)
+
+                # Verify narrative citation equivalence vs wrong year in quantitative audit
+                req = load(request_path)
+                draft = req["drafts"]["A"]
+                draft.update(pack_id=plan["pack_id"],
+                             paragraph_plan_id=stage07.prepare(plan, outline_file)["paragraph_plan_id"])
+                draft["references"][0]["marker"] = "作者，2020"
+                write(request_path, req)
+                ok = stage07.execute(plan)
+                self.assertEqual(ok["status"], "needs_review", ok["errors"])
+                self.assertFalse(any("引文标记与冻结证据不对应" in err for err in ok["errors"]))
+
+                # Wrong year must be rejected
+                draft["references"][0]["marker"] = "作者，2021"
+                write(request_path, req)
+                bad = stage07.execute(plan)
+                self.assertTrue(any("引文标记与冻结证据不对应" in err for err in bad["errors"]))
 
 
 if __name__ == "__main__":

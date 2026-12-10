@@ -11,6 +11,8 @@ sys.path.insert(0, str(ROOT / "00_项目控制/v007_第7版/tools"))
 from run_mode import digest, load, research_run, write, writing_policy
 sys.path.insert(0, str(ROOT / "00_项目控制/v009_第9版/tools"))
 from question_binding import binding, evidence_digest
+sys.path.append(str(ROOT / "07_三稿独立写作/v014_第14版/tools"))
+from length07 import qualitative_length
 
 QUALITATIVE = {"secondary_interviews", "online_qualitative"}
 QUALITATIVE_FIXED = {
@@ -45,6 +47,7 @@ REVIEW_CRITERIA = [
     "证据范围与计划提出的主张相符，跨章节及段落内部形成真实递进承接（检验有先后依赖的章节顺序及并列章节的共同尺度）。",
     "文献综述按解释路径层层递进、每篇文献承担明确论证功能并原则上置于最关键位置只出现一次。",
     "定性维度由理论推演并交代相对已有解释的增量，按经验比较结果组织章节，完整交代相关事件后展开解释，结论凝练为总起段加若干简短结论及解释段。",
+    "标题和段落任务直接指明研究对象、行动和关系。清除作者自行添加的比喻与拟人，保留确需引用的原话与有明确定义的术语。",
     "定量方案遵循本项目的正式设计及结果口径，写作方案的结构检查不构成正式稿件验收。",
 ]
 
@@ -84,7 +87,8 @@ TASK_FIELDS = {"question": "研究问题", "prior_understanding": "前置认识"
 
 def progressive_review(packet, sources):
     readings = packet["core_readings"]
-    if not readings or set(readings) != {key for key, row in sources.items() if row["kind"] == "literature"}:
+    if (not readings or not {key for key, row in sources.items() if row["kind"] == "literature"} <= set(readings)
+            or any(sources.get(key, {}).get("kind") not in {"literature", "theory"} for key in readings)):
         raise ValueError("Supply a reading note for each core literature source")
     for key, note in readings.items():
         for field in READING_FIELDS:
@@ -232,9 +236,12 @@ def produce(work, packet, manifest, *, output=None):
     if frozen_path.is_file():
         frozen = load(frozen_path)
         method = frozen.get("research_method") or {}
+        contract = frozen.get("question_contract")
+        planned_question = packet["core_question"] if contract or not question_binding else packet.get("specific_question")
         if ((method and method.get("path") != packet["method"])
-                or frozen["question"] != (packet.get("specific_question") if question_binding
-                                           else packet["core_question"])):
+                or frozen["question"] != planned_question
+                or contract and (planned_question != contract["core_question"]
+                                 or packet.get("specific_question") != contract["empirical_question"])):
             raise ValueError("Writing plan must match the frozen method and question")
     matrix_path = None
     matrix_reference = packet.get("analysis_matrix")
@@ -304,7 +311,13 @@ def produce(work, packet, manifest, *, output=None):
     output.mkdir(exist_ok=False)
     plan = output / "论文写作方案.md"
     plan.write_text(text, encoding="utf-8")
+    length = {}
+    if manifest.get("run_mode") == "formal" and packet.get("plan_contract") in {"progressive", "progressive_v2"}:
+        explicit = packet.get("body_length_target")
+        length["length_plan"] = dict(qualitative_length(packet, 14000 if explicit is None else explicit, formal=True),
+                                     enforced=True, policy="formal_13000_15000")
     write(output / "writing_plan_review_request.json", {
+        **length,
         "run_id": manifest["run_id"], "run_mode": manifest.get("run_mode", "dev"), "formal_eligible": False,
         "method": packet["method"], "requested_deliverable": mode, "status": "plan_prepared",
         "input_sha256": digest(packet), "plan_sha256": hashlib.sha256(plan.read_bytes()).hexdigest(),
@@ -313,7 +326,7 @@ def produce(work, packet, manifest, *, output=None):
         "review_criteria": REVIEW_CRITERIA,
         "delivery_expectations": {
             "word_template": "china_social_sciences",
-            "front_matter": "准备中英文题名、300字以内的摘要和各3—5个关键词。保留已核实的事实与限定。",
+            "front_matter": "准备中英文题名及关键词。摘要在300字内概括社会学问题、资料与方法、主要发现及理论意义。",
             "citations": "正文保留可追溯的引证标记，来源著录及页码按已核实信息登记，由V14程序渲染页下注。",
         },
         "substantive_review_questions": SUBSTANTIVE_REVIEW_QUESTIONS,
@@ -332,9 +345,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dev-run", "--run", required=True, type=Path)
     parser.add_argument("--input", required=True, type=Path)
+    parser.add_argument("--body-length-target", type=int)
     args = parser.parse_args()
     manifest = research_run(args.dev_run)
-    print(produce(args.dev_run, load(args.input), manifest))
+    packet = load(args.input)
+    if args.body_length_target is not None:
+        packet["body_length_target"] = args.body_length_target
+    print(produce(args.dev_run, packet, manifest))
 
 
 if __name__ == "__main__":

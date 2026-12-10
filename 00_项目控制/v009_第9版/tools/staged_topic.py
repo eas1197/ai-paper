@@ -155,6 +155,7 @@ def light_review(work, state, manifest=None):
                 or state.get("candidate_screening") != manifest.get("candidate_screening")
                 or state.get("field_selection") != manifest.get("field_selection")
                 or state.get("funnel_literature") != manifest.get("funnel_literature")
+                or state.get("question_contract") != manifest.get("question_contract")
                 or state.get("policy_sha256") != digest(POLICY) or state.get("theme") != manifest.get("theme")):
             raise ValueError("Staged review policy changed")
         return True
@@ -248,10 +249,10 @@ def track_allocation(state, phase):
     return {"zh": 22, "en": 13} if POLICY[state["mode"]][phase] == 35 else {"zh": 3, "en": 2}
 
 
-def search(work, state, phase, resume, *, budget_migration=None, external=None, screening_upgrade=None):
+def search(work, state, phase, resume, *, budget_migration=None, external=None, screening_upgrade=None, pilot=None):
     allowed = "initial" if phase == "initial" else "supplemental"
-    if state["status"] != allowed:
-        raise ValueError("Search not authorized in this state; reuse existing evidence during revisions")
+    if state.get("integrity_hold") or state["status"] != allowed:
+        raise ValueError("Search not authorized in this state; resolve integrity issues and preserve existing evidence")
     first = work / "initial"
     initial = load(first / "literature_matrix.json") if phase == "supplemental" else None
     folder = work / phase
@@ -284,13 +285,16 @@ def search(work, state, phase, resume, *, budget_migration=None, external=None, 
             theme += "；比较候选解释与反诘提出的机制：" + exchange["search_focus"]
         theme = "初查：" + theme + "。同时单列经典理论与权威解释。"
     if plan:
-        theme = state.get("question", state["theme"]) if initial else state["theme"]
+        theme = state.get("question_contract", {}).get("core_question") or (state.get("question", state["theme"]) if initial else state["theme"])
     config = {"theme": theme, "target": limit, "topic_search_phase": phase,
               "journals": journals, "max_batches": budget.get("max_batches", 3),
               "timeout_seconds": budget.get("timeout_seconds", 720),
               "excluded_titles": [row["title"] for row in initial["rows"]] if initial else []}
     if limits is FUNNEL_LITERATURE and phase == "supplemental":
         config["funnel_literature"] = "3+30"
+        prior_config = load(folder / "checkpoint.json")["config"] if resume else None
+        if external is None and (prior_config is None or "native_actions_per_batch" in prior_config):
+            config.update(native_actions_per_batch=10, papers_per_batch=5)
     if state.get("literature_tracks"):
         allocation = {"zh": 2, "en": 1} if screening else track_allocation(state, phase)
         english = POLICY["journals"][-2:]
@@ -298,7 +302,7 @@ def search(work, state, phase, resume, *, budget_migration=None, external=None, 
             "zh": {"journals": POLICY["journals"][:-2], "target": allocation["zh"]},
             "en": {"journals": english, "target": allocation["en"]},
         }
-        config["max_batches"] = 6
+        config["max_batches"] = 8 if config.get("native_actions_per_batch") else 6
     if plan:
         config["search_guidance"] = {
             **plan, "candidate_question": load(work / "explanation_exchange.json")["candidate_question"],
@@ -335,7 +339,7 @@ def search(work, state, phase, resume, *, budget_migration=None, external=None, 
                for row in paper["provenance"]}
         original_rows = [row for row in original["observations"] if row["observation_id"] in ids]
     bundle = collect(config, folder, VERSION / "search_prompt.txt", SCHEMA, resume=resume,
-                     budget_migration=budget_migration, external=external, screening_upgrade=screening_upgrade,
+                     budget_migration=budget_migration, external=external, screening_upgrade=screening_upgrade, pilot=pilot,
                      initial_observations=original_rows if config.get("topic_batch_budget") or config.get("tracks") else ())
     matrix, checkpoint = receipt(folder, journals)
     if plan:
@@ -359,10 +363,10 @@ def search(work, state, phase, resume, *, budget_migration=None, external=None, 
         merged, conflicts = group([*original_rows, *scoped])
         count = len(merged)
         ready = complete and count >= sum(limits.values())
-        if ready and bundle["status"] != "experimental_budget_exceeded":
+        if ready and bundle["status"] not in {"experimental_budget_exceeded", "web_budget_exceeded", "search_strategy_review_required", "token_budget_paused"}:
             write(work / "merged_literature.json", {"rows": merged, "conflicts": conflicts,
                   "initial_sha256": digest(initial), "supplemental_sha256": digest(matrix)})
-    if ready and bundle["status"] != "experimental_budget_exceeded":
+    if ready and bundle["status"] not in {"experimental_budget_exceeded", "web_budget_exceeded", "search_strategy_review_required", "token_budget_paused"}:
         if light or tracks:
             state[f"{phase}_receipt_sha256"] = literature_receipt_hash(work, phase)
         if light:
@@ -370,7 +374,8 @@ def search(work, state, phase, resume, *, budget_migration=None, external=None, 
                 state.update(initial_sha256=digest(matrix),
                              status=("funnel_screened" if screening else
                                      "preliminary_review" if state["mode"] == "formal" else "supplemental"),
-                             question=load(work / "explanation_exchange.json")["candidate_question"])
+                             question=state.get("question_contract", {}).get("core_question") or
+                             load(work / "explanation_exchange.json")["candidate_question"])
             else:
                 state.update(merged_sha256=digest(load(work / "merged_literature.json")), status="final_review")
         else:
@@ -388,7 +393,9 @@ def literature_next(checkpoint, count, target):
     events = sum(row.get("search_events", 0) for row in batches)
     budget = config.get("search_action_budget")
     exhausted = remaining == 0 or (not config.get("topic_batch_budget") and budget is not None and events >= budget)
-    if count >= target:
+    if checkpoint.get("token_pause") or any(row.get("pause_reason") for row in batches):
+        action = "stop"
+    elif count >= target:
         action = "verify"
     elif exhausted:
         action = "stop"
@@ -633,6 +640,53 @@ def verified_topic_review_files(work, report, expected_request=None):
     return receipt, request, response
 
 
+def bind_research_question(work, state, core_question, empirical_question, field, *, reason=None):
+    """Register the research question with its empirical scope, never from a reviewer verdict."""
+    if not all(nonempty_text(value) for value in (core_question, empirical_question, field)):
+        raise ValueError("The core question, empirical question and research field must be explicit")
+    prior = state.get("question_contract")
+    contract = {"core_question": core_question, "empirical_question": empirical_question, "field": field}
+    if prior == contract:
+        return
+    if prior:
+        if not nonempty_text(reason):
+            raise ValueError("An academic rationale is required to revise the original question")
+        state.setdefault("question_revisions", []).append(
+            {"before": prior, "after": contract, "academic_reason": reason})
+    manifest_path = work / "run_manifest.json"
+    manifest = load(manifest_path)
+    state["question_contract"] = manifest["question_contract"] = contract
+    state["question"] = core_question
+    write(manifest_path, manifest)
+
+
+def middle_advice(state, report):
+    """Intermediate review informs research; only verified integrity issues block progression."""
+    for field in ("factual_errors", "argument_issues", "improvement_suggestions"):
+        items = report.get(field)
+        if not isinstance(items, list) or not all(
+                nonempty_text(item) or isinstance(item, dict) and any(
+                    nonempty_text(item.get(key)) for key in ("issue", "error", "suggestion", "description"))
+                for item in items):
+            raise ValueError(f"Interim review must distinguish {field}")
+    boundary = report.get("evidence_boundary")
+    if not (nonempty_text(boundary) or isinstance(boundary, dict) and nonempty_text(boundary.get("inference"))):
+        raise ValueError("Explain what the present evidence can and cannot support")
+    status = report.get("integrity")
+    if status not in {"clear", "unresolved", "confirmed_violation"}:
+        raise ValueError("Report integrity separately from limitations of the design")
+    if status != "clear" and not nonempty_text(report.get("integrity_evidence")):
+        raise ValueError("An integrity issue requires a specific source and reason")
+    state["history"].append(report)
+    state["evidence_boundary"] = report["evidence_boundary"]
+    if status != "clear":
+        state["integrity_hold"] = report["integrity_evidence"]
+        return
+    state.pop("integrity_hold", None)
+    state["review_phase"] = "initial"
+    state["status"] = "design_review" if state["status"] == "preliminary_review" else "supplemental"
+
+
 def review(work, state, report):
     if state["status"] not in {"preliminary_review", "design_review", "final_review", "materials_pending", *ACADEMIC.values()}:
         raise ValueError("No academic review is due")
@@ -667,6 +721,12 @@ def review(work, state, report):
         raise ValueError("Review must bind evidence and state a substantive reason")
     if any(row["invocation_id"] == report["invocation_id"] for row in state["history"]):
         raise ValueError("Duplicate review invocation")
+    contract = state.get("question_contract")
+    if contract and report["question"] != contract["core_question"]:
+        raise ValueError("Review cannot replace the registered core academic question")
+    if contract and not final:
+        middle_advice(state, report)
+        return
     outcome = report["outcome"]
     if strict and state.get("topic_reasoning_required") and outcome != "technical":
         validate_sociology_review(report)
@@ -749,6 +809,8 @@ def freeze(work, state):
         verify_material_review(work, path, final["method_assessment"]["paths"][path], final["question"])
     write(work / "s08_topic.json", {"stage": "S08", "question": final["question"], "design": design,
           "research_case": final.get("research_case"),
+          **({"question_contract": state["question_contract"], "evidence_boundary": state.get("evidence_boundary")}
+             if state.get("question_contract") else {}),
           "research_method": method,
           "evidence_sha256": evidence_sha, "review_sha256": digest(final), "mode": state["mode"],
           "formal_eligible": False, "scope": "experimental" if state["mode"] == "dev" else "formal_candidate"})
@@ -839,6 +901,8 @@ def verify_light_literature(work, state, phase):
 
 def evidence_hash(work, state, path, theory):
     evidence = {"papers": load(path), "theories": load(theory)}
+    if state.get("question_contract"):
+        evidence["question_contract"] = state["question_contract"]
     light = light_review(work, state)
     if light:
         evidence["initial_receipt_sha256"] = verify_light_literature(work, state, "initial")
@@ -1162,6 +1226,9 @@ def prepare(work, state):
     if light and (final or state["mode"] != "formal"):
         task = {"status": status, "theme": state["theme"], "question": state.get("question"),
                 "research_route": "B", "review_policy": "light", "research_context": load_research(work, state)}
+        if state.get("question_contract"):
+            task.update(question_contract=state["question_contract"],
+                        evidence_boundary=state.get("evidence_boundary"))
         if final:
             if state["mode"] == "formal":
                 task["formal_review_requirements"] = (VERSION / "sociology_review.md").read_text(
@@ -1202,6 +1269,14 @@ def prepare(work, state):
             "为每篇核心文献记录研究问题、理论解释、主要发现、成立条件、解释边界、理论关系和本文用途；"
             "以已核验来源定位。先用上一解释留下的问题引出下一解释，再统一评述并推导分析维度。"
             "维度是待检验的分析工具，经验分析后再确定发现、案例配置和章节。"
+        )
+    if state.get("question_contract"):
+        task["question_contract"] = state["question_contract"]
+        task["evidence_boundary"] = state.get("evidence_boundary")
+        task["interim_review_contract"] = (
+            "按原核心问句评价。分别填写 factual_errors、argument_issues、improvement_suggestions 三个数组，"
+            "写明 evidence_boundary。普通困难写入建议。integrity 为 clear、unresolved 或 confirmed_violation，"
+            "有真实性或诚信问题时须给具体 integrity_evidence。不得改写核心问题。"
         )
     task["review_scope"] = {
         "preliminary_review": "先审查问题的学术价值；证据可得性尚待检查时，可用 academic_pass 保留该判断，转入研究设计。命题是否成立留待经验分析。",

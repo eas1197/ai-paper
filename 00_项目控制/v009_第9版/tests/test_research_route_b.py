@@ -477,13 +477,23 @@ class LightReviewTest(unittest.TestCase):
                 request = json.loads(input)
                 stage = cwd.parent.name
                 if stage == "initial_matrix_review":
-                    self.assertEqual(request["inputs"]["matrix"], load(directory / "analysis_matrix.json"))
+                    from writing_request_context import compact_request
+                    original = load(directory / "analysis_matrix.json")
+                    projected = compact_request(stage, {"instruction": "", "inputs": {
+                        "matrix": original, "framework": request["inputs"]["framework"]}})["inputs"]["matrix"]
+                    self.assertEqual(request["inputs"]["matrix"], projected)
+                    self.assertEqual([row["evidence"] for row in projected["rows"]],
+                                     [row["evidence"] for row in original["rows"]])
                     answer = {"decision": "pass", "reason": "Synthetic evidence suffices for this comparison"}
                 elif stage == "plan_0":
-                    self.assertEqual(request["inputs"]["theory_review"]["request"], theory_review_request(work, framework))
+                    from question_binding import evidence_digest
+                    self.assertEqual(request["inputs"]["theory_review"]["original_request_sha256"],
+                                     evidence_digest(theory_review_request(work, framework)))
+                    self.assertNotIn("literature", request["inputs"]["theory_review"]["request"])
                     answer = plan
                 else:
                     self.assertEqual(stage, "plan_review_0")
+                    self.assertNotIn("plan", request["inputs"])
                     self.assertEqual(request["inputs"]["plan_input"]["core_readings"], framework["core_readings"])
                     answer = {"decision": "pass", "reason": "Synthetic plan corresponds to the matrix"}
                 write(cwd / "response.json", answer)
@@ -523,11 +533,18 @@ class LightReviewTest(unittest.TestCase):
                                           "action": "Add one sentence about case scope"}] if first_review else [],
                               "checks": {key: {"status": "pass", "reason": "Synthetic review"}
                                          for key in qualitative07.REVIEW_CHECKS}}
-                elif request.get("previous_draft"):
-                    self.assertIn("independent_review", request["revision_requirements"])
-                    previous = request["previous_draft"]
-                    answer = dict(previous, manuscript=previous["manuscript"].replace(
-                        "\n## 3、结论讨论", "\n该模拟案例只用于核验程序衔接。\n\n## 3、结论讨论"))
+                elif request.get("section_revision"):
+                    self.assertNotIn("previous_draft", request)
+                    item, = request["section_revision"]
+                    heading = item["heading"]
+                    self.assertEqual(heading, "2、经验比较")
+                    answer = {"pack_id": request["task"]["pack_id"], "authorship": "synthetic",
+                              "manuscript": f"## {heading}\n" + item["body"].rstrip()
+                              + "\n该模拟案例只用于核验程序衔接。",
+                              "references": [reference],
+                              "claims": [{"claim_id": "P1", "section": heading, "text": sentence,
+                                          "claim_type": "result", "scope_limit": "模拟记录",
+                                          "source_ids": [material_id], "dimension_id": "D1"}]}
                 else:
                     context = request["task"]
                     if request.get("abstract_only"):
@@ -537,6 +554,9 @@ class LightReviewTest(unittest.TestCase):
                         chapter = request["chapter_only"]
                         heading = f"{request['chapter_number']}、{chapter['section']}"
                         text = f"## {heading}\n\n### 论证任务\n{sentence}"
+                        budget = context["chapter_length"]["target"]
+                        # Synthetic padding isolates the length contract from writing quality.
+                        text += "\n" + "测" * max(0, budget - len(sentence))
                     empirical = heading == "摘要" or bool(request["chapter_only"]["matrix_results"])
                     claims = [{"claim_id": "P1", "section": heading, "text": sentence,
                                "claim_type": "result" if empirical else "direct", "scope_limit": "模拟记录",
@@ -570,7 +590,11 @@ class LightReviewTest(unittest.TestCase):
             self.assertEqual(first_chapter.read_bytes(), saved_receipt)
             self.assertEqual(calls.count("draft"), len(chapters) + 2)
             self.assertEqual([item["review"] for item in result["history"]], ["revise", "accepted"])
-            exported = stage07.export(Path(result["attempt_path"]))
+            with patch.object(sys, "path", [str(v14_tools), *sys.path]):
+                exported = stage07.export(Path(result["attempt_path"]))
+            from zipfile import ZipFile
+            with ZipFile(exported["files"]["manuscript.docx"]) as docx:
+                self.assertIn("该模拟案例只用于核验程序衔接。", docx.read("word/document.xml").decode("utf-8"))
             self.assertFalse(exported["formal_eligible"])
             self.assertEqual(exported["scope"], "formal_candidate")
             self.assertIn("模拟离线样例", Path(exported["files"]["manuscript.md"]).read_text(encoding="utf-8"))
@@ -593,6 +617,7 @@ class LightReviewTest(unittest.TestCase):
                     "chapter_recovery": {"interrupted_chapter": 2, "reused_chapter": 1},
                     "writing_history": result["history"],
                     "manuscript_sha256": staged_topic.sha(Path(exported["files"]["manuscript.md"])),
+                    "word_sha256": staged_topic.sha(Path(exported["files"]["manuscript.docx"])),
                 })
 
 

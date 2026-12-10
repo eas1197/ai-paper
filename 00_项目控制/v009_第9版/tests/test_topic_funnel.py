@@ -117,3 +117,28 @@ class TopicFunnelTests(unittest.TestCase):
             self.assertEqual(set(delivered["select"]), set(searched))
             self.assertEqual(result["winner"], "C0")
             self.assertTrue(formal.call_args.kwargs["direct"])
+
+
+    def test_interim_review_records_limits_without_replacing_question(self):
+        state = {"status": "preliminary_review", "question": "Original core", "history": []}
+        advice = {"factual_errors": [], "argument_issues": [{"issue": "Competing interpretation"}],
+                  "improvement_suggestions": ["Add comparisons"],
+                  "evidence_boundary": {"inference": "No final allocation observed"}, "integrity": "clear"}
+        funnel.topic.middle_advice(state, advice)
+        self.assertEqual(state["status"], "design_review")
+        self.assertEqual(state["question"], "Original core")
+        funnel.topic.middle_advice(state, advice)
+        self.assertEqual(state["status"], "supplemental")
+        self.assertEqual(state["evidence_boundary"]["inference"], "No final allocation observed")
+
+    def test_interim_integrity_hold_requires_concrete_evidence(self):
+        state = {"status": "design_review", "question": "Original core", "history": []}
+        advice = {"factual_errors": ["Factual discrepancy"], "argument_issues": [],
+                  "improvement_suggestions": [], "evidence_boundary": "Only original records are usable",
+                  "integrity": "unresolved"}
+        with self.assertRaisesRegex(ValueError, "specific source"):
+            funnel.topic.middle_advice(state, advice)
+        advice["integrity_evidence"] = "Case C3 has no matching original file"
+        funnel.topic.middle_advice(state, advice)
+        self.assertEqual(state["status"], "design_review")
+        self.assertEqual(state["integrity_hold"], advice["integrity_evidence"])

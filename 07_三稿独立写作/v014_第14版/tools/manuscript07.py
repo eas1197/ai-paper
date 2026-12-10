@@ -3,18 +3,60 @@ import csv
 import re
 from decimal import Decimal, InvalidOperation
 
+from length07 import body_count
 from runtime import indexed, present, refs, signoff
 
 
 HEADING = re.compile(r"^(#{1,6}) +(.+?) *$", re.MULTILINE)
 STAT_FIELDS = {"estimate", "std_error", "p_value", "ci_low", "ci_high", "ci_level", "n_obs", "n_clusters"}
+AUTHOR_YEAR_MARKER = re.compile(
+    r"^(?P<author>.+?)\s*[,，]\s*(?P<year>(?:18|19|20)\d{2}[a-z]?)"
+    r"(?:\s*(?:[:：,，]\s*(?:第\s*)?|p{1,2}\.\s*)(?P<pages>\d+(?:[—–\-]\d+)?)\s*页?)?$",
+    re.I,
+)
+AUTHOR_JOINER = re.compile(r"(?:\s+and\s+|\s*(?:&|和|与|、)\s*)", re.I)
 
 
-def body_count(text):
-    """架构2.1计数口径。标题、表格、图注、引用链接地址均不计入。"""
-    text = re.sub(r"(?m)^ *(?:#|\||!\[|\[\^|(?:表|图)\s*[A-Z]?\d+|注[：:]).*$", "", text)
-    text = re.sub(r"!?(\[([^\]]+)\])\([^)]*\)", r"\2", text)
-    return len(re.sub(r"[\s*_\x60]", "", text))
+def _strip_outer_parens(text):
+    text = text.strip()
+    if (text.startswith("（") and text.endswith("）")) or (text.startswith("(") and text.endswith(")")):
+        return text[1:-1].strip()
+    return text
+
+
+def citation_marker_matches(marker, text):
+    """Match parenthetical, combined-parenthetical, and equivalent author(year) narrative citations strictly."""
+    if not isinstance(marker, str) or not marker.strip() or not isinstance(text, str):
+        return False
+    if marker in text:
+        return True
+    core = _strip_outer_parens(marker)
+    parsed = AUTHOR_YEAR_MARKER.fullmatch(core)
+    if not parsed:
+        # Non author-year markers (e.g. media/archival IDs): allow bare core inside combined parens
+        if core and core != marker.strip() and core in text:
+            return True
+        return False
+    author = parsed.group("author").strip()
+    year = parsed.group("year")
+    pages = parsed.group("pages")
+    parts = [re.escape(part) for part in AUTHOR_JOINER.split(author) if part]
+    if not parts:
+        return False
+    author_pattern = r"(?:\s+and\s+|\s*(?:&|和|与|、)\s*)".join(parts)
+    if pages:
+        page_pattern = rf"\s*(?:[:：,，]\s*(?:第\s*)?|p{{1,2}}\.\s*){re.escape(pages)}\s*页?"
+    else:
+        page_pattern = r"(?:\s*(?:[:：,，]\s*(?:第\s*)?|p{1,2}\.\s*)\d+(?:[—–\-]\d+)?\s*页?)?"
+    parenthetical = re.compile(
+        rf"{author_pattern}\s*[,，]\s*{re.escape(year)}(?![0-9A-Za-z]){page_pattern}",
+        re.I,
+    )
+    narrative = re.compile(
+        rf"{author_pattern}\s*[（(]\s*{re.escape(year)}(?![0-9A-Za-z]){page_pattern}\s*[）)]",
+        re.I,
+    )
+    return bool(parenthetical.search(text) or narrative.search(text))
 
 
 def parse_structure(text, structure, profile, errors):
@@ -130,7 +172,7 @@ def audit(draft, text, profile, bundles, checklist, errors, eligible_literature=
         for ref_id in cited_ids:
             used_refs.add(ref_id)
             marker = references.get(ref_id, {}).get("marker")
-            if ref_id not in source_refs or not isinstance(marker, str) or marker not in anchor:
+            if ref_id not in source_refs or not citation_marker_matches(marker, anchor):
                 errors.append(f"{identity} 引文标记与冻结证据不对应: {ref_id}")
         if result_ids:
             result_sections.add(heading)

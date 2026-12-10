@@ -11,6 +11,7 @@ import subprocess
 
 import staged_topic as topic
 from codex_literature import cli_environment, cli_executable, web_url
+from call_usage import enforce as enforce_token_budget, meter
 
 MIN_MATERIALS = 30
 MIN_DOMAINS = 5
@@ -104,13 +105,25 @@ def invoke_stage(folder, instruction, payload, *, web_allowed=False):
     if result.exists() and result.stat().st_size:
         actor, trace = completed_actor(log, web_allowed=web_allowed)
         return topic.load(result), actor, trace
+    enforce_token_budget(folder)
+    if log.exists():
+        retries = folder / "prior_invocations"
+        retries.mkdir(exist_ok=True)
+        archived = retries / f"attempt_{len(list(retries.glob('attempt_*'))) + 1:03}"
+        archived.mkdir()
+        for name in ("events.jsonl", "stderr.log", "invocation_usage.json", "result.json"):
+            source = folder / name
+            if source.exists():
+                source.rename(archived / name)
     topic.write(request_path, request)
-    config = "web_search=\"live\"" if web_allowed else "web_search=\"disabled\""
-    with log.open("wb") as events, (folder / "stderr.log").open("wb") as errors:
-        subprocess.run([cli_executable(), "exec", "--skip-git-repo-check", "--sandbox", "read-only",
-                        "-c", config, "-c", "project_doc_max_bytes=0", "--json", "-o", str(result), "-"],
-                       input=json.dumps(request, ensure_ascii=False).encode("utf-8"),
-                       stdout=events, stderr=errors, env=cli_environment(), check=True, timeout=900)
+    config = 'web_search="live"' if web_allowed else 'web_search="disabled"'
+    data = json.dumps(request, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    with meter(folder, purpose=folder.name, model=None, payload=data):
+        with log.open("wb") as events, (folder / "stderr.log").open("wb") as errors:
+            subprocess.run([cli_executable(), "exec", "--ephemeral", "--skip-git-repo-check",
+                            "--sandbox", "read-only", "-c", config, "-c", "project_doc_max_bytes=0",
+                            "--json", "-o", str(result), "-"], input=data, stdout=events,
+                           stderr=errors, env=cli_environment(), check=True, timeout=900)
     actor, trace = completed_actor(log, web_allowed=web_allowed)
     return topic.load(result), actor, trace
 
@@ -373,12 +386,16 @@ def open_formal_candidate(record, selection_folder, selector, reason, *, direct=
         topic.write(manifest_path, manifest)
         topic.write(state_path, formal)
         topic.record_research(work, formal, packet)
+        if direct:
+            topic.bind_research_question(work, formal, exchange["academic_question"],
+                exchange["candidate_question"], exchange["field_selection"]["selected_field"])
         shutil.copytree(source / "initial", work / "initial", dirs_exist_ok=True,
                         ignore=shutil.ignore_patterns(".lock"))
         if topic.literature_receipt_hash(work, "initial") != verified:
             raise ValueError("Initial source receipts changed during formal handoff")
         formal.update(status="preliminary_review", initial_sha256=topic.digest(matrix),
-                      initial_receipt_sha256=verified, question=exchange["candidate_question"],
+                      initial_receipt_sha256=verified, question=formal.get("question_contract", {}).get(
+                          "core_question", exchange["candidate_question"]),
                       funnel_lineage=lineage)
         topic.write(state_path, formal)
         return run_id, formal["status"]

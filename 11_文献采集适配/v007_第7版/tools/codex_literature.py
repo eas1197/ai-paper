@@ -9,6 +9,7 @@ import subprocess
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from abstract_acquisition import abstract_text, clean_doi, job_lock, safe_url, text_hash
+from call_usage import TokenBudgetPaused, enforce as enforce_token_budget, meter
 from collect_common import digest, load, normalize, now, sha, write
 from verified_identity import MATCH, resolve
 
@@ -268,8 +269,9 @@ def login_probe(executable, env):
     return {"chatgpt": chatgpt, "exit_code": login.returncode, "stdout": stdout, "stderr": stderr}
 
 
-def invoke(executable, work, prompt, schema, *, timeout, model=None):
+def invoke(executable, work, prompt, schema, *, timeout, model=None, purpose='literature_search', web=True):
     """Use the existing ChatGPT login without passing API keys."""
+    enforce_token_budget(work)
     for filename in ("prompt.txt", "events.jsonl", "stderr.log", "response.json"):
         if (work / filename).exists():
             raise FileExistsError("Batch already exists")
@@ -281,15 +283,21 @@ def invoke(executable, work, prompt, schema, *, timeout, model=None):
     if not login["chatgpt"]:
         raise RuntimeError(f"{LEGACY_LOGIN_FAILURE} (exit {login['exit_code']}; see login_diagnostics.json)")
     command = [
-        executable, "-a", "never", "--search", "exec", "--ignore-user-config",
+        executable, "-a", "never", *(["--search"] if web else []), "exec", "--ignore-user-config",
         "-s", "read-only", "--ephemeral", "--skip-git-repo-check", "-C", str(work),
         "--json", "--output-schema", str(schema.resolve()), "-o", str(work / "response.json"),
     ]
+    if not web:
+        command.extend(["-c", 'web_search="disabled"'])
     if model:
         command.extend(["-m", model])
-    with (work / "events.jsonl").open("wb") as events, (work / "stderr.log").open("wb") as errors:
-        return subprocess.run(command + ["-"], input=prompt.encode("utf-8"),
-                              stdout=events, stderr=errors, env=env, timeout=timeout).returncode
+    payload = prompt.encode("utf-8")
+    with meter(work, purpose=purpose, model=model, payload=payload) as usage:
+        with (work / "events.jsonl").open("wb") as events, (work / "stderr.log").open("wb") as errors:
+            code = subprocess.run(command + ["-"], input=payload, stdout=events, stderr=errors,
+                                  env=env, timeout=timeout).returncode
+        usage["returncode"] = code
+        return code
 
 
 def track_counts(config, observations, prior=()):
@@ -336,6 +344,9 @@ def collect(config, work, template, schema, *, resume=False, pilot=None, budget_
         raise ValueError("Invalid theme or target")
     if not 1 <= config["max_batches"] <= 8 or not 60 <= config["timeout_seconds"] <= 1800:
         raise ValueError("Invalid execution budget")
+    action_limit = config.get("native_actions_per_batch")
+    if action_limit is not None and (type(action_limit) is not int or not 1 <= action_limit <= 10):
+        raise ValueError("Invalid native web action budget")
     engine = ENGINE if external is None else EXTERNAL_ENGINE
     identity = digest([engine, config, sha(template), sha(schema), sha(__file__)])
     with job_lock(work):
@@ -366,7 +377,7 @@ def collect(config, work, template, schema, *, resume=False, pilot=None, budget_
         prior_code = "1414f772c0e91b0e3f5d40c9d23f1017821be1961e1dab3ed3307fad396a2a32"
         if resume and state["config_sha256"] in {
                 digest([engine, config, sha(template), sha(schema), code])
-                for code in (prior_code, "cd7875dcef59c9b76bfc1c0d246c6540a744203d5d4c10b2001524e75f49e076")}:
+                for code in ("946a40bd5ca6f279a998ae31f0d729ebb2b195bbefe775e743cacdf675b8af24", prior_code, "cd7875dcef59c9b76bfc1c0d246c6540a744203d5d4c10b2001524e75f49e076")}:
             state["previous_config_sha256"] = state["config_sha256"]
             state["config_sha256"] = identity
         if state["config_sha256"] != identity and screening_upgrade is not None:
@@ -447,17 +458,27 @@ def collect(config, work, template, schema, *, resume=False, pilot=None, budget_
                 break
             if len(state["batches"]) - len(state.get("login_preflight_only_batches", [])) >= config["max_batches"]:
                 break
-            batch = f"batch_{len(state['batches']) + 1:03}"
+            if action_limit and state["batches"] and state["batches"][-1].get("pause_reason"):
+                break
+            try:
+                enforce_token_budget(work / "pending")
+            except TokenBudgetPaused as exc:
+                state["token_pause"] = str(exc)
+                write(checkpoint, state)
+                break
+            state.pop("token_pause", None)
+            prior_numbers = [int(row["batch"].removeprefix("batch_")) for row in state["batches"]]
+            batch = f"batch_{max(prior_numbers, default=0) + 1:03}"
             directory = work / batch
             directory.mkdir()
-            entry = {"batch": batch, "started_at": now(), "status": "started"}
+            entry = {"batch": batch, "started_at": now(), "status": "started", "model": config.get("model")}
             if track:
                 entry["track"] = track
             state["batches"].append(entry)
             write(checkpoint, state)
             prompt = template.read_text(encoding="utf-8").format(
                 theme=config["theme"], journals="、".join(batch_journals),
-                desired=min(24, (counts[track]["deficit"] if track else config["target"] - effective_count)
+                desired=min(config.get("papers_per_batch", 24), (counts[track]["deficit"] if track else config["target"] - effective_count)
                             + (0 if config.get("search_guidance") else 3)),
                 accepted=json.dumps([*config.get("excluded_titles", []),
                                      *(r["title"] for r in papers)], ensure_ascii=False),
@@ -465,6 +486,9 @@ def collect(config, work, template, schema, *, resume=False, pilot=None, budget_
             if config.get("run_mode") == "dev":
                 prompt += (f"\n本轮是实验。最多使用 {config['search_action_budget']} 个原生网页工具动作，"
                            "接近预算时先提交已核实条目，保留缺口。")
+            if action_limit:
+                prompt += (f"\n本批最多执行 {action_limit} 个网页动作。优先保存已核实结果，"
+                           "停止时如实记录缺额。")
             guidance = config.get("search_guidance")
             if guidance:
                 prompt += "\n三层定位：" + json.dumps(guidance, ensure_ascii=False)
@@ -476,6 +500,8 @@ def collect(config, work, template, schema, *, resume=False, pilot=None, budget_
                            "出版商页面跳转到摘要镜像时，保留本次确实打开且返回该摘要的出版商入口作为摘要网址，"
                            "说明跳转和最终卷期；若入口没有返回可核实摘要，标为未核实。不要提交仅在答复中出现的镜像网址。"
                            "检索词和打开动作均记成本，分别报告发现、核实题录和获得摘要的数量。")
+            entry["request_bytes"] = len(prompt.encode("utf-8"))
+            write(checkpoint, state)
             try:
                 if external is not None:
                     source = Path(external).resolve()
@@ -512,8 +538,28 @@ def collect(config, work, template, schema, *, resume=False, pilot=None, budget_
                          finished_at=now() if external is None else finished_at,
                          response_sha256=sha(response_path), notes=data["search_notes"])
             if external is None:
-                entry["event_sha256"] = sha(directory / "events.jsonl")
+                events_path = directory / "events.jsonl"
+                entry["event_sha256"] = sha(events_path)
+                for line in events_path.read_text(encoding="utf-8-sig").splitlines():
+                    event = json.loads(line)
+                    if event["type"] == "thread.started":
+                        entry["invocation_id"] = event["thread_id"]
+                    elif event["type"] == "turn.completed":
+                        entry["usage"] = event.get("usage")
+            if action_limit:
+                scoped = [dict(row, observation_id="supplemental:" + row["observation_id"])
+                          for row in state["observations"]]
+                current, _ = group([*initial_observations, *scoped])
+                initial_count = len(prior) if initial_observations else 0
+                entry["new_papers"] = len(current) - initial_count - effective_count
+                if len(trace) > action_limit:
+                    entry.update(budget_exceeded=True, pause_reason="web_budget_exceeded")
+                elif (len(state["batches"]) >= 2 and entry["new_papers"] <= 0
+                      and state["batches"][-2].get("new_papers") == 0):
+                    entry["pause_reason"] = "search_strategy_review_required"
             write(checkpoint, state)
+            if entry.get("pause_reason"):
+                break
         papers, conflicts = group(state["observations"])
         bundle = {
             "engine": engine, "schema_version": 2, "acquisition_mode": "abstract_only",
@@ -530,5 +576,9 @@ def collect(config, work, template, schema, *, resume=False, pilot=None, budget_
                     sum(b.get("search_events", 0) for b in state["batches"]))
             if used > config["search_action_budget"]:
                 bundle["status"] = "experimental_budget_exceeded"
+        if action_limit and state["batches"] and state["batches"][-1].get("pause_reason"):
+            bundle["status"] = state["batches"][-1]["pause_reason"]
+        if state.get("token_pause"):
+            bundle["status"] = "token_budget_paused"
         write(work / "abstract_collection.json", bundle)
         return bundle

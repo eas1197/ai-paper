@@ -10,7 +10,10 @@ from word07 import export_word
 class LanguageResourcesTest(unittest.TestCase):
     def test_examples_distinguish_register_and_preserve_causal_scope(self):
         templates = Path(stage07.__file__).resolve().parents[1] / "templates"
-        for name in ("文字要求.md", "定量社会学论文逐段写作与语言规则.md"):
+        shared = (templates / "文字要求.md").read_text(encoding="utf-8-sig")
+        self.assertIn("## 引文与综述", shared)
+        self.assertIn("按设计表达结论强度", shared)
+        for name in ("定量社会学论文逐段写作与语言规则.md",):
             text = (templates / name).read_text(encoding="utf-8-sig")
             self.assertIn("过度学术化 | 过度口语化 | 合格学术表达", text)
             self.assertIn("每个家庭条件不一样，做法也不一样", text)

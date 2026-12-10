@@ -210,6 +210,8 @@ def export_word(markdown, destination, profile=DEFAULT_PROFILE, references=()):
                     xml(borders, side, val="single" if side in {"top", "bottom"} else "nil", sz=4)
             for row_index, values in enumerate(rows):
                 row = table.add_row()
+                if notes is not None:
+                    xml(row._tr.get_or_add_trPr(), "cantSplit")
                 if row_index == 0:
                     xml(row._tr.get_or_add_trPr(), "tblHeader")
                 for cell, value in zip(row.cells, values):

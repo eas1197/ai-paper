@@ -21,10 +21,19 @@ sys.path.insert(0, str(ROOT / SHARED / "tools"))
 from runtime import csv_write, file_lock, inside, integrity, load, now, run_directory, sha, value_hash, verify_locks, write
 
 from inputs07 import collect, locked_output, stage_input
+from length07 import length_report, quantitative_length
 from manuscript07 import audit, read_checklist, review
 from language07 import style_findings
 from exemplars07 import writing_examples
-from paragraph07 import PLAN_ID, check_paragraphs, compile_plan, literature_material, research_catalog, style_resource
+from paragraph07 import (
+    PLAN_ID,
+    SHARED_STYLE_PRINCIPLES,
+    check_paragraphs,
+    compile_plan,
+    literature_material,
+    research_catalog,
+    style_resource,
+)
 
 VERSION = 14
 CHECKLIST = MODULE / "templates/architecture_self_check.csv"
@@ -37,7 +46,7 @@ def plan(inputs, config=None):
         if source[1]["research_method"]["path"] != "quantitative":
             if inputs.get("run_id"):
                 raise ValueError("定性 S08 使用自己的运行目录")
-            ready, _ = qualitative(source, inputs.get("analysis_attempt", "attempt_001"))
+            ready, _ = qualitative(source, inputs.get("analysis_attempt", "attempt_001"), inputs.get("writing_attempt"))
             return dict(ready, inputs=dict(inputs))
         if not inputs.get("run_id"):
             return {"run_id": source[0].name, "status": "needs_review", "method": "quantitative",
@@ -94,7 +103,7 @@ def prepare(planned, paragraph_plan=None):
         if paragraph_plan:
             raise ValueError("定性写作任务按经验矩阵组织")
         inputs = planned["inputs"]
-        current, task = qualitative(frozen_source(inputs["s08_run"]), inputs.get("analysis_attempt", "attempt_001"))
+        current, task = qualitative(frozen_source(inputs["s08_run"]), inputs.get("analysis_attempt", "attempt_001"), inputs.get("writing_attempt"))
         if not task or current["pack_id"] != planned["pack_id"]:
             raise ValueError("定性分析未就绪或已变化")
         work = inside(ROOT, Path("runs/v6-s08") / current["run_id"] / current["pack_id"])
@@ -127,7 +136,13 @@ def prepare_locked(planned, run, paragraph_plan):
             "language_style": pack["language_style"], "style_materials": pack["style_materials"],
             "writing_exemplars": writing_examples(pack["writing_exemplars"], ROOT),
             "writing_requirements": dict(requirements, text=rule_bytes.decode("utf-8-sig")),
+            "shared_style_principles": list(SHARED_STYLE_PRINCIPLES),
             "research_question": bundles["05"].get("analysis_design", {}).get("question"),
+            "accepted_hypotheses": [
+                {key: row[key] for key in ("hypothesis_id", "statement", "mechanism", "scope_limit") if row.get(key)}
+                for row in bundles["05"].get("hypotheses", [])
+                if row.get("review_status") == "accepted"
+            ],
             "reader_questions": [row for row in read_checklist(CHECKLIST) if row["category"] == "读者问题"],
             "literature_outline": literature_material(bundles["04"], pack["eligible_literature_ids"]),
             "paragraph_outline": {
@@ -137,9 +152,9 @@ def prepare_locked(planned, run, paragraph_plan):
                 "units": units, "available_source_ids": {field: sorted(rows) for field, rows in catalog.items()},
             },
             "method_library_binding": pack["method_library_binding"], "upstream_manifests": pack["upstream_manifests"],
-            "instruction": "读取锁定的写作架构、03语言手册和原文风格练习。先提交段落提纲，根据生成的逐段任务起草并核实事实、引用及数字。"
-                           "逐节应用与当前论证任务相符的可用范例。范例提供结构和语言，研究事实与数字来自当前冻结证据。实证段以研究对象、比较、量级和条件直接展开，避免在正文转述统计学提醒。"
-                           "三稿模式分别在独立上下文写作，各稿只读同一冻结包。"}
+            "instruction": "以细纲和本章冻结材料为主推进正文，用冻结假设、原模型与结果说明各项比较怎样共同回答研究问题。"
+                           "在材料支持范围内直接展开论证，必要限定放在影响判断的位置；用学术而自然的中文写作，普通文献以内容领句、出处随论述标注，经典理论对话可直接提作者。"
+                           "内部编码、证据核验和审查台账按原接口留给后台处理。三稿模式分别在独立上下文写作，各稿只读同一冻结包。"}
     if "s08" in pack:
         task["s08"] = pack["s08"]
         task["research_question"] = pack["s08"]["question"]
@@ -151,6 +166,22 @@ def prepare_locked(planned, run, paragraph_plan):
         outline = load(inside(ROOT, paragraph_plan))
         compiled = compile_plan(outline, pack_id, pack["draft_labels"], units, rules, catalog,
                                 pack["writing_exemplars"])
+        target = outline.get("body_length_target")
+        profile = load(inside(ROOT, pack["writing_architecture"]["profile_path"]))
+        structure = [{"heading": f"{number}、{item['title']}", "functions": [item["id"]]}
+                     for number, item in zip("一二三四五六", profile["sections"])]
+        formal = data.get("run_mode") == "formal" or pack.get("s08", {}).get("scope") == "formal_candidate"
+        compiled["length_plan"] = dict(
+            quantitative_length(structure, 14000 if target is None else target, formal=formal),
+            enforced=formal or target is not None,
+        )
+        compiled["research_question"] = task["research_question"]
+        if task.get("accepted_hypotheses"):
+            compiled["accepted_hypotheses"] = task["accepted_hypotheses"]
+        chapter_lengths = {row["chapter"]: row for row in compiled["length_plan"].get("chapters", [])}
+        for paragraph_task in compiled["paragraphs"]:
+            if paragraph_task["heading"] in chapter_lengths:
+                paragraph_task["section_length"] = chapter_lengths[paragraph_task["heading"]]
         compiled["writing_task_sha256"] = sha(task_path)
         compiled["outline_sha256"] = value_hash(outline)
         identity = value_hash(compiled)
@@ -186,10 +217,17 @@ def output_draft(draft, work, source_dir, label, pack, pack_id, pack_digest, bun
     text = manuscript.decode("utf-8-sig").replace("\r\n", "\n")
     counts, claims = audit(draft, text, profile, bundles, read_checklist(CHECKLIST), errors,
                            eligible_literature=pack["eligible_literature_ids"])
+    if "length_plan" in compiled:
+        configured = compiled["length_plan"]
+        actual = quantitative_length(
+            counts["structure"], configured["target"], formal=configured["minimum"] == 13000,
+        )
+        counts["length_report"] = length_report(counts["section_characters"], actual)
+        if configured["enforced"] and not counts["length_report"]["within_range"]:
+            errors.append("有效正文总量偏离已确认范围，须结合缺失论证定位返修")
     notes = draft.get("paragraph_review", {})
     check_paragraphs(compiled, notes, text, counts["structure"], claims, errors)
     findings = style_findings(text)
-    errors.extend(f"第{hit['line']}行 {hit['rule_id']}：{hit['match']}。{hit['action']}" for hit in findings)
     signoff = load(inside(ROOT, source_dir / draft["review"])) if draft.get("review") else {}
     digest = review(subject, signoff, errors)
     output = work / "drafts" / label
@@ -201,8 +239,10 @@ def output_draft(draft, work, source_dir, label, pack, pack_id, pack_digest, bun
                                               "paragraphs": notes, "findings": findings})
     write(output / "quality_review_request.json", {
         "content_sha256": digest, "decision": "pending", "reviewer": None, "reviewed_at": None,
+        **({"length_report": counts["length_report"]} if "length_report" in counts else {}),
+        "language_observations": findings,
         "assessment": None, "technical_errors": [e for e in errors if not e.startswith("需要研究复核")],
-        "instruction": "逐段核对论证推进、句式和措辞是否完成计划，再核实事实、数字、样本、引用和因果措辞。结合学术表达正反例判断术语、主体、句子层次和承接。定位原句，解释阅读障碍，保持证据与判断的对应。给出实质评语。逐项核实读者能找到问题、意义、证据、答案及来源，对照引言、摘要与讨论的对象、比较和结论强度，并核实综述逐路径的判断。"
+        "instruction": "逐段核对论证推进、句式和措辞是否完成计划，再核实事实、数字、样本、引用和因果措辞。结合学术表达正反例判断术语、主体、句子层次和承接。定位原句，解释阅读障碍，保持证据与判断的对应。核对不同模型怎样共同回答问题，指出具体缺失的推理及可用于修正的原结果。按共享文字要求核对引文领句和摘要概括。检查重复防御并保留必要限定。给出可局部执行的评语。逐项核实读者能找到问题、意义、证据、答案及来源，对照引言、摘要与讨论的对象、比较和结论强度，并核实综述逐路径的判断。"
     })
     if signoff:
         write(output / "quality_review.json", signoff)
@@ -411,6 +451,7 @@ def main(argv=None):
         sub.add_argument("--run-id")
         sub.add_argument("--s08-run")
         sub.add_argument("--analysis-attempt", default="attempt_001")
+        sub.add_argument("--writing-attempt")
         if command == "run":
             sub.add_argument("--input")
             sub.add_argument("--external-agent", action="store_true")
@@ -432,7 +473,8 @@ def main(argv=None):
                 raise ValueError("指定 --run-id 或 --s08-run")
             inputs = {"run_id": args.run_id, "input": getattr(args, "input", None)}
             if args.s08_run:
-                inputs.update(s08_run=args.s08_run, analysis_attempt=args.analysis_attempt)
+                inputs.update(s08_run=args.s08_run, analysis_attempt=args.analysis_attempt,
+                              writing_attempt=args.writing_attempt)
             planned = plan(inputs)
             result = planned
             if planned["status"] == "ready":

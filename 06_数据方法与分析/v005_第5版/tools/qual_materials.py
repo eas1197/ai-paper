@@ -163,6 +163,32 @@ def record_review(work, folder, report):
     return status
 
 
+def verify_reused_preliminary(work, directory):
+    """Independently replay unchanged source files before reusing evidence for analysis."""
+    receipt = load(directory / "material_receipt.json")
+    attempt = receipt["reused_preliminary"]
+    if not re.fullmatch(r"attempt_[0-9]{3}", attempt):
+        raise ValueError("Invalid preliminary evidence origin")
+    source = work / "qualitative" / attempt
+    original = load(source / "material_receipt.json")
+    conversion = load(directory / "conversion.json")
+    frozen = load(work / "s08_topic.json")
+    contract = frozen["question_contract"]
+    manifest = research_run(work)
+    raw = "external_materials.json" if original.get("engine") == EXTERNAL_ENGINE else "events.jsonl"
+    replay = read_materials(source, manifest["workload"]["11"]["native_search_actions"])
+    if (original["run_id"] != work.name
+            or original["conversion_sha256"] != digest(load(source / "conversion.json"))
+            or any(original.get(key) != value for key, value in replay.items())
+            or receipt["preliminary_sha256"] != digest(original)
+            or any(receipt.get(key) != value for key, value in replay.items())
+            or any(sha(directory / name) != sha(source / name) for name in (raw, "response.json"))
+            or conversion["core_question"] != contract["core_question"]
+            or conversion["new_question"] != contract["empirical_question"]):
+        raise ValueError("Reused materials must preserve their original receipts and current question")
+    return original
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dev-run", "--run", type=Path, required=True)

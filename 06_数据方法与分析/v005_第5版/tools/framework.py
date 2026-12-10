@@ -111,3 +111,26 @@ def analysis_matrix(framework, receipt, findings):
     return {"status": "pending_independent_review", "framework_sha256": digest(framework),
             "collection_sha256": digest(receipt), "theoretical_increment_status": "proposed",
             "rows": [rows[key] for key in dimensions]}
+
+def writing_findings(matrix):
+    """Group repeated findings while preserving each evidence assignment."""
+    findings = {}
+    for row in matrix["rows"]:
+        tentative = row["status"] == "tentative"
+        evidence = [
+            {key: item[key] for key in ("material_id", "relation", "locator")}
+            for item in row["evidence"]
+            if tentative or item["relation"] in {"counterexample", "competing"}
+        ]
+        if not tentative and not evidence:
+            continue
+        explanation = row["conclusion"] if tentative else None
+        key = explanation if explanation else row["dimension_id"]
+        finding = findings.setdefault(key, {"explanation": explanation, "bindings": []})
+        finding["bindings"].append({
+            "dimension_id": row["dimension_id"],
+            "conditions": row["boundary"],
+            "contrast": row["alternatives"],
+            "evidence": evidence,
+        })
+    return list(findings.values())

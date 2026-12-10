@@ -12,6 +12,10 @@ MOVES_BY_SECTION = dict(zip(SECTION_ORDER[1:], ("question", "literature", "hypot
                                               "design", "results", "discussion")))
 PLAN_ID = re.compile(r"[0-9a-f]{64}")
 PARAGRAPH_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
+SHARED_STYLE_PRINCIPLES = (
+    "在材料支持的范围内直接展开判断和论证，减少反复自我辩护，必要的限定放在影响判断的位置。",
+    "用学术而自然的中文写作，普通文献以内容领句、出处随论述标注，经典理论介绍和必要理论对话可直接提作者。",
+)
 
 
 def style_resource(binding, architecture, style_ids):
@@ -82,7 +86,7 @@ def literature_material(literature, eligible_literature):
             for view in literature.get("views", [])
         ],
         "links": literature.get("view_links", []),
-        "instruction": "用G4文献关系和核心全文对话编写综述。逐路径说明相容和分歧的结论，核对口径、样本和设计能否解释分歧，指出本研究接续的判断。没有可证实的分歧或来源时，如实交代所查范围和判断限度。摘要抽取用于定位，正文论断回到可用的全文证据。",
+        "instruction": "用G4文献关系和核心全文对话编写综述。逐路径说明相容和分歧的结论，核对口径、样本和设计能否解释分歧，指出本研究接续的判断。用已核验研究建立论证，只有实际影响比较的资料差异才展开。",
     }
 
 
@@ -145,7 +149,7 @@ def compile_plan(outline, pack_id, labels, units, rules, catalog, exemplar_bindi
             "sources": sources,
             "source_material": {field: [catalog[field][key] for key in ids] for field, ids in sources.items()},
             "style_rules": [{field: rules[key][field] for field in
-                             ("id", "name", "how_to_write", "condition", "anti_pattern", "after")}
+                             ("id", "name", "how_to_write", "condition", "after")}
                             for key in style_ids],
             "examples": examples,
         })
@@ -178,7 +182,30 @@ def compile_plan(outline, pack_id, labels, units, rules, catalog, exemplar_bindi
             task["next"] = {key: following[key] for key in ("paragraph_id", "purpose")}
         else:
             task["next"] = None
-    return {"schema_version": 1, "pack_id": pack_id, "label": outline["label"], "paragraphs": tasks}
+    section_sequence = []
+    for task in tasks:
+        if task["section"] == "A":
+            continue
+        if not section_sequence or section_sequence[-1]["heading"] != task["heading"]:
+            section_sequence.append({
+                "heading": task["heading"],
+                "section": task["section"],
+                "continues": task["continues"],
+                "purposes": [task["purpose"]],
+            })
+        else:
+            section_sequence[-1]["purposes"].append(task["purpose"])
+    compiled = {
+        "schema_version": 1,
+        "pack_id": pack_id,
+        "label": outline["label"],
+        "shared_style_principles": list(SHARED_STYLE_PRINCIPLES),
+        "section_sequence": section_sequence,
+        "paragraphs": tasks,
+    }
+    if isinstance(outline.get("answer_strategy"), str) and outline["answer_strategy"].strip():
+        compiled["answer_strategy"] = outline["answer_strategy"].strip()
+    return compiled
 
 
 NON_PROSE = re.compile(r"^(?:\||!\[|\[\^.+?\]:|(?:\*\*)?关键词(?:\*\*)?[：:]|"

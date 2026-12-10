@@ -3,7 +3,8 @@ import json
 import re
 from pathlib import Path
 
-from manuscript07 import parse_structure, review
+from manuscript07 import _strip_outer_parens, citation_marker_matches, parse_structure, review
+from length07 import length_report, revision_lengths
 from language07 import style_findings
 from runtime import file_lock, load, now, value_hash, verify_locks, write
 
@@ -78,9 +79,14 @@ def receive(task, draft):
             errors.append(f'{ident} 缺冻结来源')
         for sid in source_ids:
             ref = refmap.get(sid)
-            if not ref or ref['marker'] not in anchor:
-                errors.append(f'{ident} 引文标记与来源不对应: {sid}')
-            used.add(sid)
+            if heading == '摘要':
+                # Abstract uses background provenance binding; inline citations are optional.
+                if ref and citation_marker_matches(ref['marker'], anchor):
+                    used.add(sid)
+            else:
+                if not ref or not citation_marker_matches(ref['marker'], anchor):
+                    errors.append(f'{ident} 引文标记与来源不对应: {sid}')
+                used.add(sid)
         if claim['claim_type'] == 'result':
             dim = claim.get('dimension_id')
             row = dimensions.get(dim, {})
@@ -104,16 +110,23 @@ def receive(task, draft):
         errors.append('正文引文与参考文献须逐条对应')
     empirical = {'摘要', '五、经验发现', '六、讨论与结论'}
     if task.get("progressive_structure"):
-        empirical = {"摘要"} | planned_results
+        empirical = {"摘要"} | {h for h in planned_results if not assigned_dimensions.get(h) or (assigned_dimensions[h] & reportable)}
     if not empirical <= empirical_sections:
         errors.append('摘要、经验发现和结论必须绑定实证矩阵')
     if not {r['dimension_id'] for r in task['findings']} <= covered:
         errors.append('未覆盖冻结的主要发现')
-    errors.extend(f"第{hit['line']}行 {hit['rule_id']}：{hit['match']}" for hit in style_findings(text))
+    language_observations = style_findings(text)
+    if "research_findings" not in task:
+        errors.extend(f"第{hit['line']}行 {hit['rule_id']}：{hit['match']}" for hit in language_observations)
+    length = length_report(counts, task["length_plan"]) if "length_plan" in task else None
+    if length and task["length_plan"]["enforced"] and not length["within_range"]:
+        errors.append("有效正文总量偏离已确认范围，须结合缺失论证定位返修")
     subject = {'pack_id': value_hash(task), 'draft': draft}
     return {'status': 'needs_revision' if errors else 'needs_review', 'errors': errors,
             'subject': subject, 'content_sha256': value_hash(subject),
-            'section_characters': counts, 'abstract_characters': abstract_count}
+            'section_characters': counts, 'abstract_characters': abstract_count,
+            **({'language_observations': language_observations} if 'research_findings' in task else {}),
+            **({"length_report": length} if length else {})}
 
 
 REVIEW_CHECKS = (
@@ -210,68 +223,123 @@ def array(items):
     return {'type': 'array', 'items': items}
 
 
+CLAIM_TYPE = {'type': 'string', 'enum': ['direct', 'synthesis', 'inference', 'result']}
 DRAFT_SCHEMA = obj({'pack_id': STRING, 'authorship': STRING, 'manuscript': STRING,
                     'references': array(obj({'source_id': STRING, 'marker': STRING, 'entry': STRING})),
                     'claims': array(obj({'claim_id': STRING, 'section': STRING, 'text': STRING,
-                                         'claim_type': STRING, 'scope_limit': STRING, 'source_ids': array(STRING),
+                                         'claim_type': CLAIM_TYPE, 'scope_limit': STRING, 'source_ids': array(STRING),
                                          'dimension_id': STRING}))})
 REVIEW_SCHEMA = obj({'content_sha256': STRING, 'decision': STRING, 'assessment': STRING,
                      'checks': obj({k: obj({'status': STRING, 'reason': STRING}) for k in REVIEW_CHECKS}),
                      'issues': array(obj({'location': STRING, 'reason': STRING, 'action': STRING}))})
 
 
+def abstract_request(task):
+    """Use the locked guidance for a synthesis of already completed chapters."""
+    requirements = task.get("writing_requirements", "")
+    if not requirements.startswith(("# 学术写作原则 v2\n", "# 学术写作原则 v3\n")):
+        return task
+    abstract = requirements.split("## 摘要\n", 1)[1].strip()
+    return {"pack_id": task["pack_id"], "research_question": task["research_question"],
+            "writing_requirements": requirements.splitlines()[0] + "\n\n## 摘要\n" + abstract}
+
+
+def abstract_synthesis_request(context, *, method, findings, significance):
+    """Build an abstract request from substantive summaries, with provenance kept by the caller."""
+    return {"task": abstract_request(context), "abstract_only": True,
+            "abstract_content": {"method": method, "findings": findings, "significance": significance}}
+
+
+def abstract_chapters_request(context, chapter_drafts):
+    """Build an abstract request from completed chapter texts with background-only binding hints."""
+    cleaned_chapters = [
+        {"chapter": item["chapter"], "manuscript": item["draft"]["manuscript"]}
+        for item in chapter_drafts
+    ]
+    payload = {"task": abstract_request(context), "abstract_only": True,
+               "chapter_drafts": cleaned_chapters}
+    bindings = []
+    for row in context.get("matrix", {}).get("rows", []):
+        if row.get("status") != "tentative":
+            continue
+        evid = [item["material_id"] for item in row.get("evidence", []) if item.get("relation") != "context"]
+        if evid:
+            bindings.append({
+                "dimension_id": row["dimension_id"],
+                "finding": _clean_author_prose(row.get("conclusion", "")),
+                "evidence_source_ids": evid,
+            })
+    if bindings:
+        payload["claim_binding_catalog"] = bindings
+    return payload
+
+
+def model_instruction(role, request):
+    if role == "review":
+        return (
+            "判断稿件的核心解释能否由冻结研究支持。定位改变理解的论证、叙事、引证或表达缺陷，"
+            "给出可执行的局部修改。按 task.writing_requirements 判断普通引文的内容领句、重复及摘要的学术概括。分别评议 checks 中的各项；并列章检查比较及综合。"
+            "若有 revision_focus，先核对其完成情况及跨章影响。"
+            "裁决 accepted、revise 或 rejected，意见 location 使用原二级标题。"
+        )
+    if request.get("abstract_only"):
+        if "abstract_content" in request:
+            return (
+                "依据 abstract_content 写约300—450字的学术摘要。完整覆盖课题范围、研究问题、资料与方法、主要发现及理论意义，将相关机制合并解释。"
+                "摘要正文不得夹带文献或媒体括注，不得出现内部材料编号、来源 ID 或 D1–D4 维度编号。"
+                "manuscript 只写一级题名、二级摘要，并在摘要末行严格以“关键词：”开头列4—6个关键词（以分号分隔）。沿用 task.pack_id。"
+            )
+        return (
+            "从已完成各章提炼题名，并按 task.writing_requirements 写约300—450字的连贯学术摘要，完整交代课题范围与研究问题、资料与方法、主要发现及理论意义。"
+            "摘要正文（manuscript）不得夹带文献或媒体括注，不得出现内部材料编号、来源 ID 或 D1–D4 维度编号。"
+            "manuscript 包含一级题名及二级摘要，并在摘要末行严格以“关键词：”开头列4—6个关键词（以分号分隔）。"
+            "后台 JSON 绑定 task.pack_id：references 留空列表 []；若提供 claim_binding_catalog，将摘要核心发现原句写入 claims（section 填“摘要”，claim_type 填 result，按表绑定对应 dimension_id 与 source_ids 供后台追溯）。"
+        )
+    if request.get("chapter_only"):
+        scope = (
+            "只写 chapter_only 指定的一章。唯一二级标题严格使用 chapter_only.heading（若无则用章节序号与 section 组合），"
+            "原分节题用 ###，不得增删或改写分节标题。"
+            "严格继承全文主线与本章详细细纲推进论证，在材料支持的范围内直接展开判断，减少反复自我辩护，必要限定放在影响判断的位置。"
+            "用学术而自然的中文写作，普通文献以内容领句、出处随论述标注，经典理论介绍和必要理论对话可直接提作者。"
+            "正文不得出现 D1–D4 维度编号、内部材料编号或编码核查口吻。"
+            "结合 development_tasks 与篇幅计划，承接前章已成立的解释。"
+        )
+    elif request.get("section_revision"):
+        scope = (
+            "只返回 section_revision 所列章节，沿用原标题和分节结构，继承全文论证主线与本章细纲。"
+            "在材料支持的范围内直接展开判断和论证，减少反复自我辩护，必要限定放在影响判断的位置。"
+            "用学术而自然的中文写作，普通文献以内容领句、出处随论述标注，经典理论介绍和必要理论对话可直接提作者。"
+            "正文不得出现 D1–D4 维度编号、内部材料编号或编码核查口吻。"
+            "解决已定位缺陷，保留其他有效论证及证据强度。"
+        )
+    else:
+        scope = (
+            "完成写作任务指定的正文，沿用已审章节标题、论证关系及篇幅安排。"
+            "在材料支持的范围内直接展开判断和论证，减少反复自我辩护，必要限定放在影响判断的位置。"
+            "用学术而自然的中文写作，普通文献以内容领句、出处随论述标注，经典理论介绍和必要理论对话可直接提作者。"
+            "正文不得出现 D1–D4 维度编号、内部材料编号或编码核查口吻。"
+        )
+    return scope + (
+        "依据已冻结的研究认识写成论文。用材料或文献推进解释，在实际影响推论处交代限定。"
+        "JSON 绑定 task.pack_id。claims 只登记有冻结文献、理论或经验材料支撑的句子（source_ids 不得为空）；"
+        "claims.text 复制正文中的原句及引注；section 必须与所属完整二级标题完全一致；"
+        "source_ids 对应原句引用，references 保留同一来源已分配的规范标记（如“作者，年份”）和著录（经典理论对话在正文可使用“作者（年份）”叙事引注）。"
+        "每个不同的 source_id 必须分配全篇唯一的 marker；同一帖子、报道或作者拆分出的不同材料须在 marker 中区分（如加注正文/回复、分段名或 a/b），不得多个 source_id 共用同一个 marker。"
+        "仅 status 为 tentative 的矩阵维度结论使用 claim_type='result' 并绑定对应非背景材料；status 为 unresolved 的维度或一般材料叙述使用 direct/synthesis。"
+    )
+
+
 def native_provider(role, request, folder):
     """Use the original separate, ephemeral Codex invocation adapter."""
     from codex_literature import cli_executable, invoke
+    from call_usage import enforce
+    enforce(folder)
     folder.mkdir(parents=True, exist_ok=False)
     schema = folder / 'schema.json'
     write(schema, REVIEW_SCHEMA if role == 'review' else DRAFT_SCHEMA)
-    instruction = (
-        '独立审稿。逐项核对源证据、理论增量、竞争解释、论证和语言；不得为通过而放宽标准。'
-        '须逐项核验以下八项实质审查问题并在 checks（含 progression_and_coherence、narrative_integrity、chapter_swap_test）给出实质理由：'
-        + ' '.join(SUBSTANTIVE_REVIEW_QUESTIONS)
-        + ' 对照完整方案核查分节任务、段落论证功能、章与维度对应。并列比较可交换，须交代共同尺度与综合。'
-        ' 核对事件身份、叙事完整性、关键行动及转折所依赖的材料 ID，指出拼接事件、孤立引文、复印同一事件及未明示的事实缺口。'
-        ' 对章节预告、作者罗列、大词代替机制、防御式论证和重复结论，定位具体章、节及原句，解释问题并给出可执行修改。'
-        '仅全部实质检查通过时 accepted；否则 revise（给出具体定位和动作，location 保留稿件二级标题全称）或 rejected。'
-        if role == 'review' else
-        '依据冻结材料和原语言规则撰写完整定性论文；严格落实七项写作原则：'
-        '1.全文与段落层层递进而非章节拼接；2.文献综述按解释路径递进，每篇文献承担明确论证功能且原则上置于最关键位置只出现一次；'
-        '3.严格区分各章节功能不提前越位；4.依据经验分析组织各节，完整交代关键事件后展开解释，采用阶段性时间表达；'
-        '5.围绕对象命题与机制推进，避免“某某学者认为”领句（经典理论家例外）；6.不用防御性自我反驳，将适用范围融入判断本身；'
-        '7.结论采用总起段加若干简短结论及解释段。正文采用任务所列标题及顺序，'
-        '摘要和结果、结论绑定真实矩阵。提供逐条主张及来源定位台账，不得虚构。'
-        '若有返修任务，按其逐项修改整个稿件，不得改变冻结结论与证据强度。'
-    )
-    if role == "draft":
-        instruction += (" 二级标题用阿拉伯数字加顿号，三级标题使用计划的分节标题。"
-                        if request["task"].get("progressive_structure") else "章节依次用中文数字加顿号。")
-    if request.get("chapter_only"):
-        instruction = (
-            "只起草 chapter_only 指定的正文一章，使用 chapter_number 编号及经审分节。"
-            "沿用前章已成立认识和引注台账，提供本章逐条主张、引用定位及章节正文。"
-            "按已审章节 functions 和分节段落任务落实下列规则。问题提出从真实现象引出问题和价值，"
-            "不预告章节或提前宣告发现。综述以学术命题起句，普通作者用括号引注，经典观点可直接讨论，"
-            "每次重复引文须有新增用途。理论框架具体说明命题、情境、成立条件和中间推演。"
-            "经验分析保留事实与推断之别，按材料交代处境、行动、互动、转折与结果，缺失如实记录，"
-            "不得拼接多人的经历。允许同一事件承担不同章节用途，保留事件身份且不重复计数。"
-            "用反例限制解释，避免防御式自我反驳。结论先回答核心问题，再分段解释实际发现并与文献对话。"
-            "应用 task.language_texts 及 task.writing_requirements。"
-            "避免复述前章论证。按同一 JSON 稿件合同返回，并绑定 task.pack_id。"
-        )
-    elif request.get("abstract_only"):
-        instruction = (
-            "依据已保存的 chapter_drafts 拟定论文标题、摘要及关键词。manuscript 只返回一级标题和摘要节。"
-            "返回摘要中的主张及引文台账；沿用章节已有标记和条目。不得重写章节或返回参考文献节。"
-            "使用 task.pack_id。"
-        )
-    instruction += (
-        " 按 task.writing_requirements 的正反例与段落规范检查语体。"
-        "结合上下文判断抽象名词、口语、句子嵌套、主体和承接，保留必要术语、证据细节与结论强度。"
-        "审查时在现有语言或论证检查内定位问题并给出等义修改建议。"
-    )
-    prompt = instruction + '\n' + json.dumps(request, ensure_ascii=False)
-    code = invoke(cli_executable(), folder, prompt, schema, timeout=1800, model='gpt-6.2-sol')
+    prompt = model_instruction(role, request) + '\n' + json.dumps(request, ensure_ascii=False)
+    code = invoke(cli_executable(), folder, prompt, schema, timeout=1800, model='gpt-6.2-sol',
+                  purpose='manuscript_' + role, web=False)
     if code != 0:
         raise RuntimeError(f'Codex {role} 退出码 {code}；保存原始日志')
     response = load(folder / 'response.json')
@@ -285,6 +353,7 @@ def external_file_provider(role, request, folder):
         receipt = invocation_receipt(folder, role, request)
         return load(folder / 'response.json'), receipt
     folder.mkdir(parents=True, exist_ok=True)
+    (folder / "model_instruction.txt").write_text(model_instruction(role, request), encoding="utf-8")
     req_path = folder / 'request.json'
     if not req_path.is_file() or load(req_path) != request:
         write(req_path, request)
@@ -293,6 +362,8 @@ def external_file_provider(role, request, folder):
 
 def author_context(task):
     from s08_inputs07 import ROOT
+    if "research_findings" in task:
+        return {**task, "pack_id": value_hash(task), "source_catalog": catalog(task)}
     return {**task, 'pack_id': value_hash(task), 'source_catalog': catalog(task), 'language_texts': {
         name: (ROOT / rec['path']).read_text(encoding='utf-8-sig')
         for name, rec in task['language_style']['resources'].items() if name != 'profile'}}
@@ -304,13 +375,277 @@ def archive_incomplete(path):
         path.rename(path.with_name(f"failed_{path.name}_{suffix:03d}"))
 
 
+_DIM_RANGE_RE = re.compile(r"(?<![A-Za-z0-9])D\d+\s*[–—\-至到~]\s*D\d+(?![A-Za-z0-9])")
+_DIM_TAG_RE = re.compile(r"(?<![A-Za-z0-9])D\d+(?![A-Za-z0-9])")
+_INTERNAL_ID_RE = re.compile(r"(?<![0-9A-Za-z_])(?:A_[0-9a-f]{24}|T_[0-9a-f]{20}|[0-9a-f]{16})(?![0-9A-Za-z_])")
+
+
+def _clean_author_prose(value):
+    """Strip internal dimension/material IDs from outline prose while preserving argument logic."""
+    if not isinstance(value, str):
+        return value
+    cleaned = _DIM_RANGE_RE.sub("各核心维度", value)
+    cleaned = re.sub(r"合并\s*D\d+\s*与\s*D\d+", "整合两项核心维度", cleaned)
+    cleaned = re.sub(r"(?<![A-Za-z0-9])D\d+\s*与\s*D\d+(?![A-Za-z0-9])", "两项核心维度", cleaned)
+    cleaned = re.sub(r"(?<![A-Za-z0-9])D\d+（([^）]+)）", r"\1", cleaned)
+    cleaned = _DIM_TAG_RE.sub("", cleaned)
+    cleaned = _INTERNAL_ID_RE.sub("", cleaned)
+    cleaned = re.sub(r"[ \t]{2,}", " ", cleaned)
+    return cleaned.strip()
+
+
+def _compact_source_entry(sid, item):
+    """Keep only citation and substantive reading fields needed by the author."""
+    if not isinstance(item, dict):
+        return item
+    if sid.startswith("T_") or "theory_id" in item or "core_argument" in item:
+        keys = ("theory_id", "id", "author", "authors", "year", "title", "work", "name",
+                "core_argument", "summary", "relevance", "citation", "locator")
+    elif "journal" in item or "article_id" in item:
+        keys = ("article_id", "authors", "year", "title", "journal", "doi",
+                "abstract_summary", "abstract_excerpt", "abstract_locator")
+    elif "material_id" in item:
+        keys = ("material_id", "title", "source", "publisher", "date", "event_id", "event_name",
+                "summary", "content", "excerpt", "excerpts", "locator", "category", "layer")
+    else:
+        drop = {"sha256", "abstract_hash", "excerpt_sha256", "provenance", "observation_id",
+                "metadata_event_id", "abstract_event_id", "url", "metadata_url", "abstract_url",
+                "searched_at", "batch", "analysis_status", "excerpt_visible_in_logged_result"}
+        return {k: v for k, v in item.items() if k not in drop and v not in (None, "", [])}
+    compact = {k: item[k] for k in keys if k in item and item[k] not in (None, "", [])}
+    return compact or item
+
+
+def _compact_core_reading(note):
+    """Preserve substantive reading notes and verified page locators without internal flags."""
+    if not isinstance(note, dict):
+        return note
+    result = {
+        field: _clean_author_prose(note[field])
+        for field in ("question", "explanation", "finding", "conditions", "boundary")
+        if note.get(field)
+    }
+    claims = []
+    for item in note.get("claims", []):
+        if isinstance(item, dict) and item.get("claim"):
+            entry = {"claim": _clean_author_prose(item["claim"])}
+            if item.get("locator"):
+                entry["locator"] = item["locator"]
+            claims.append(entry)
+    if claims:
+        result["claims"] = claims
+    return result
+
+
+_PRESERVE_ID_KEYS = {
+    "dimension_id", "dimension_ids", "material_id", "material_ids",
+    "source_id", "source_ids", "counterexample_ids", "theory_source_ids",
+    "article_id", "theory_id", "id",
+}
+
+
+def _clean_author_value(value):
+    """Recursively strip internal D-tags/IDs from prose fields while keeping binding IDs intact."""
+    if isinstance(value, str):
+        return _clean_author_prose(value)
+    if isinstance(value, list):
+        return [_clean_author_value(item) for item in value]
+    if isinstance(value, dict):
+        return {
+            key: val if key in _PRESERVE_ID_KEYS else _clean_author_value(val)
+            for key, val in value.items()
+        }
+    return value
+
+
+def _clean_research_findings(items, matrix_rows=None):
+    """Clean author-facing explanations in research_findings while preserving backend bindings."""
+    status_by_dim = {
+        row["dimension_id"]: row.get("status")
+        for row in (matrix_rows or [])
+        if isinstance(row, dict) and row.get("dimension_id")
+    }
+    cleaned = []
+    for item in items or []:
+        if not isinstance(item, dict):
+            continue
+        entry = {}
+        if item.get("explanation"):
+            entry["explanation"] = _clean_author_prose(item["explanation"])
+        if item.get("bindings"):
+            bindings = []
+            for b in item["bindings"]:
+                if isinstance(b, dict) and b.get("dimension_id") in status_by_dim and "matrix_status" not in b:
+                    bindings.append({**b, "matrix_status": status_by_dim[b["dimension_id"]]})
+                else:
+                    bindings.append(b)
+            entry["bindings"] = bindings
+        for key, val in item.items():
+            if key not in ("explanation", "bindings") and val not in (None, "", []):
+                entry[key] = val if key in _PRESERVE_ID_KEYS else _clean_author_value(val)
+        if entry:
+            cleaned.append(entry)
+    return cleaned
+
+
+def _author_chapter_outline(chapter, number):
+    """Project full reviewed chapter outline for v3 authors with explicit heading and clean prose."""
+    heading = f"{number}、{chapter['section']}"
+    projected = {
+        "heading": heading,
+        **{key: chapter[key] for key in ("id", "title", "section", "functions", "matrix_results") if key in chapter},
+    }
+    for key in ("contribution", "question", "prior_understanding", "argument", "bridge", "task"):
+        if chapter.get(key):
+            projected[key] = _clean_author_prose(chapter[key])
+    if chapter.get("development_tasks"):
+        projected["development_tasks"] = _clean_author_value(chapter["development_tasks"])
+    subsections = []
+    for section in chapter.get("subsections", []):
+        sub = {"title": section["title"], "source_ids": list(section.get("source_ids", []))}
+        for key in ("question", "prior_understanding", "argument", "bridge"):
+            if section.get(key):
+                sub[key] = _clean_author_prose(section[key])
+        if section.get("paragraphs"):
+            sub["paragraphs"] = [_clean_author_prose(p) for p in section["paragraphs"]]
+        subsections.append(sub)
+    projected["subsections"] = subsections
+    return projected
+
+
+def _author_review_paths(paths):
+    """Project literature review paths with clean progression logic for v3 authors."""
+    projected = []
+    for path in paths:
+        item = {}
+        for key in ("question", "transition", "explanation", "open_question"):
+            if path.get(key):
+                item[key] = _clean_author_prose(path[key])
+        if path.get("source_ids"):
+            item["source_ids"] = list(path["source_ids"])
+        units = []
+        for unit in path.get("argument_units", []):
+            if not isinstance(unit, dict):
+                continue
+            entry = {}
+            for key in ("claim", "relation", "new_understanding"):
+                if unit.get(key):
+                    entry[key] = _clean_author_prose(unit[key])
+            if unit.get("source_ids"):
+                entry["source_ids"] = list(unit["source_ids"])
+            if entry:
+                units.append(entry)
+        if units:
+            item["argument_units"] = units
+        projected.append(item)
+    return projected
+
+
+def chapter_request(context, chapter, number, prior, *, legacy=False):
+    if legacy or not context.get("progressive_structure") or "answer_strategy" not in context.get("reviewed_writing_plan", {}):
+        return {"task": context, "chapter_only": chapter, "chapter_number": number,
+                "prior_chapters": prior}
+    plan = context["reviewed_writing_plan"]
+    dimensions = set(chapter.get("dimension_ids", []))
+    rows = [row for row in context["matrix"]["rows"]
+            if row["dimension_id"] in dimensions or chapter["id"] == "conclusion"]
+    source_ids = {source for section in chapter["subsections"] for source in section["source_ids"]}
+    for row in rows:
+        source_ids.update(item["material_id"] for item in row["evidence"])
+        source_ids.update(row.get("theory_source_ids", []))
+    selected = {key: value for key, value in context["source_catalog"].items() if key in source_ids}
+    shared = {key: context[key] for key in
+              ("pack_id", "research_question", "design", "writing_requirements", "language_texts",
+               "writing_budget") if key in context}
+    requirements = shared.get("writing_requirements", "")
+    if requirements.startswith(("# 学术写作原则 v2\n", "# 学术写作原则 v3\n")):
+        relevant = {"全文", "引文与综述"}
+        functions = set(chapter.get("functions", []))
+        if "problem" in functions:
+            relevant.add("问题提出")
+        if functions & {"framework", "analysis"}:
+            relevant.add("理论与分析")
+        sections = re.split(r"(?m)^## (.+)\n", requirements)
+        shared["writing_requirements"] = sections[0] + "".join(
+            f"## {title}\n{body}" for title, body in zip(sections[1::2], sections[2::2]) if title in relevant
+        )
+    if "length_plan" in context:
+        heading = f"{number}、{chapter['section']}"
+        plan_length = context["length_plan"]
+        shared["length_plan"] = {k: v for k,v in plan_length.items() if k != "chapters"}
+        shared["chapter_length"] = next(row for row in plan_length["chapters"] if row["chapter"] == heading)
+    shared.update(
+        progressive_structure=True,
+        answer_strategy=plan["answer_strategy"],
+        framework={key: value for key, value in plan.get("framework", {}).items() if key != "dimensions"},
+        chapter_sequence=[{key: row[key] for key in ("id", "section", "task", "bridge") if key in row}
+                          for row in context["sections"]],
+        source_catalog=selected,
+        **({"research_findings": [item for item in context["research_findings"]
+                                 if chapter["id"] == "conclusion" or any(
+                                     binding["dimension_id"] in dimensions for binding in item["bindings"])]}
+           if "research_findings" in context else {"matrix_rows": rows}),
+        core_readings={key: note for key, note in plan["core_readings"].items() if key in source_ids},
+    )
+    if "literature" in chapter.get("functions", []):
+        shared.update(review_paths=plan["review_paths"], review_synthesis=plan["review_synthesis"])
+    if requirements.startswith("# 学术写作原则 v3\n"):
+        shared.pop("design", None)
+        shared.pop("language_texts", None)
+        shared["answer_strategy"] = _clean_author_prose(shared["answer_strategy"])
+        shared["chapter_sequence"] = [
+            {
+                "number": idx,
+                "section": row["section"],
+                **({"task": _clean_author_prose(row["task"])} if row.get("task") else {}),
+                **({"bridge": _clean_author_prose(row["bridge"])} if row.get("bridge") else {}),
+            }
+            for idx, row in enumerate(context["sections"], 1)
+        ]
+        shared["framework"] = {
+            key: _clean_author_prose(value)
+            for key, value in shared.get("framework", {}).items()
+            if key in ("core_concept", "prior_explanation", "gap", "theory_choice", "deduction", "increment")
+            and value
+        }
+        shared["source_catalog"] = {
+            sid: _compact_source_entry(sid, entry) for sid, entry in selected.items()
+        }
+        shared["core_readings"] = {
+            key: _compact_core_reading(note) for key, note in shared["core_readings"].items()
+        }
+        if "research_findings" in shared:
+            cleaned_findings = _clean_research_findings(shared["research_findings"], context.get("matrix", {}).get("rows"))
+            if cleaned_findings:
+                shared["research_findings"] = cleaned_findings
+            else:
+                shared.pop("research_findings", None)
+        if "literature" in chapter.get("functions", []):
+            shared["review_paths"] = _author_review_paths(plan.get("review_paths", []))
+            shared["review_synthesis"] = _clean_author_prose(plan.get("review_synthesis", ""))
+            shared.pop("research_findings", None)
+        chapter = _author_chapter_outline(chapter, number)
+    return {"context_version": "chapter_v1", "task": shared,
+            "chapter_only": {key: value for key, value in chapter.items() if key != "sections"},
+            "chapter_number": number, "prior_chapters": [
+                {"chapter": item["chapter"], "references": [
+                    {"source_id": ref["source_id"], "marker": ref["marker"], "entry": ref["entry"]}
+                    for ref in item["draft"]["references"]
+                ]}
+                for item in prior
+            ]}
+
+
 def draft_chapters(provider, context, folder, used):
     """Keep chapter requests separate and pass earlier reasoning and references forward."""
     chapters = []
+    first = folder / "chapter_001"
+    saved_request = next((path for path in (first / "chapter_request.json", first / "request.json")
+                          if path.is_file()), None)
+    legacy = saved_request is not None and not load(saved_request).get("context_version")
     for number, chapter in enumerate(context["sections"], 1):
         path = folder / f"chapter_{number:03d}"
-        request = {"task": context, "chapter_only": chapter, "chapter_number": number,
-                   "prior_chapters": chapters}
+        request = chapter_request(context, chapter, number, chapters, legacy=legacy)
         saved = path / "chapter_receipt.json"
         if saved.is_file():
             if load(path / "chapter_request.json") != request:
@@ -332,6 +667,22 @@ def draft_chapters(provider, context, folder, used):
     return chapters
 
 
+def normalize_saved_chapter(heading, response):
+    """Reconcile transport formatting without modifying provider records."""
+    manuscript = response["manuscript"].strip()
+    lines = manuscript.splitlines()
+    if lines and lines[0] == f"# {heading}":
+        lines = ["#" + line if re.match(r"^#{1,5} ", line) else line for line in lines]
+        manuscript = "\n".join(lines)
+    if re.findall(r"^#{1,2} (.+)$", manuscript, re.MULTILINE) == [heading]:
+        claims = [
+            dict(claim, section=heading) if claim["text"] and claim["text"] in manuscript else claim
+            for claim in response["claims"]
+        ]
+        return dict(response, manuscript=manuscript, claims=claims)
+    return response
+
+
 def assemble_chapters(task, abstract, chapters):
     """Join the saved chapter responses in reviewed order, retaining their prose."""
     expected = [f"{index}、{chapter['section']}" for index, chapter in enumerate(task["sections"], 1)]
@@ -342,6 +693,7 @@ def assemble_chapters(task, abstract, chapters):
         raise ValueError("The abstract response must contain only the title and abstract")
     references, markers, claims = {}, {}, []
     parts = [abstract_text]
+    chapters = [normalize_saved_chapter(heading, chapter) for heading, chapter in zip(expected, chapters)]
     for heading, chapter in zip(expected, chapters):
         body = chapter["manuscript"].strip()
         if (not body.startswith(f"## {heading}\n")
@@ -353,11 +705,12 @@ def assemble_chapters(task, abstract, chapters):
             raise ValueError("Chapter response belongs to another evidence pack")
         for item in response["references"]:
             key, marker = item["source_id"], item["marker"]
-            if (key in references and references[key] != item
-                    or marker in markers and markers[marker] != key):
+            norm = _strip_outer_parens(marker)
+            if (key in references and _strip_outer_parens(references[key]["marker"]) != norm
+                    or norm in markers and markers[norm] != key):
                 raise ValueError("Incompatible citations across saved chapters")
-            references[key] = item
-            markers[marker] = key
+            references.setdefault(key, item)
+            markers[norm] = key
         for claim in response["claims"]:
             if claim["section"] != heading:
                 raise ValueError(f"Claim outside its saved chapter: {heading}")
@@ -367,7 +720,7 @@ def assemble_chapters(task, abstract, chapters):
                 references=list(references.values()), claims=claims)
 
 
-def revision_delta(previous, draft, requirements):
+def revision_delta(previous, draft, requirements, *, merged_references=False):
     """Bind full-draft revisions to their approved locations and record the actual changes."""
     def fragments(text):
         parts = re.split(r"^## (.+)\n", text, flags=re.MULTILINE)
@@ -379,10 +732,163 @@ def revision_delta(previous, draft, requirements):
     issues = requirements.get("independent_review")
     if issues:
         allowed = {heading for heading in old if any(heading in item["location"] for item in issues)}
+        if merged_references:
+            allowed.add("参考文献")
         if not allowed or set(changed) - allowed:
             raise ValueError("Revision changed prose outside the sections identified by independent review")
     return {"sections": changed, "before_sha256": value_hash(previous), "after_sha256": value_hash(draft),
             "requirements": requirements}
+
+
+def manuscript_parts(text):
+    parts = re.split(r"^## (.+)\n", text, flags=re.MULTILINE)
+    headings = parts[1::2]
+    if len(headings) != len(set(headings)):
+        raise ValueError("Manuscript has duplicate headings")
+    return parts[0], dict(zip(headings, parts[2::2]))
+
+
+def scoped_revision_request(context, previous, feedback):
+    issues = feedback.get("independent_review") if feedback else None
+    if not issues:
+        return None
+    _, sections = manuscript_parts(previous["manuscript"])
+    headings = [heading for heading in sections if heading not in {"摘要", "参考文献"}]
+    targets = {}
+    for issue in issues:
+        matched = [heading for heading in headings if issue["location"].startswith(heading)]
+        if len(matched) != 1:
+            return None
+        targets.setdefault(matched[0], []).append(issue)
+    subset = []
+    for number, chapter in enumerate(context["sections"], 1):
+        heading = f"{number}、{chapter['section']}"
+        if heading in targets:
+            subsection = chapter_request(context, chapter, number, [])
+            subset.append({"heading": heading, "body": sections[heading],
+                           "issues": targets[heading], "writing_context": subsection})
+    if len(subset) != len(targets):
+        return None
+    revision_task = {key: context[key] for key in
+                     ("pack_id", "research_question", "language_texts", "writing_requirements", "progressive_structure")
+                     if key in context}
+    if context.get("writing_requirements", "").startswith("# 学术写作原则 v3\n"):
+        revision_task.pop("language_texts", None)
+        plan = context.get("reviewed_writing_plan", {})
+        if plan.get("answer_strategy"):
+            revision_task["answer_strategy"] = _clean_author_prose(plan["answer_strategy"])
+        revision_task["chapter_sequence"] = [
+            {
+                "number": idx,
+                "section": row["section"],
+                **({"task": _clean_author_prose(row["task"])} if row.get("task") else {}),
+                **({"bridge": _clean_author_prose(row["bridge"])} if row.get("bridge") else {}),
+            }
+            for idx, row in enumerate(context["sections"], 1)
+        ]
+    return {"task": revision_task,
+            "section_revision": subset, "references": previous["references"],
+            "base_draft_sha256": value_hash(previous)}
+
+
+def full_rewrite_request(context, previous, feedback):
+    """Build a streamlined full-draft / full-rewrite request for v3 progressive tasks."""
+    requirements = context.get("writing_requirements", "")
+    plan = context.get("reviewed_writing_plan", {})
+    if (not requirements.startswith("# 学术写作原则 v3\n")
+            or not context.get("progressive_structure")
+            or "answer_strategy" not in plan):
+        return {"task": context, "previous_draft": previous, "revision_requirements": feedback}
+    shared = {
+        key: context[key]
+        for key in ("pack_id", "research_question", "writing_requirements", "writing_budget", "length_plan")
+        if key in context
+    }
+    shared["progressive_structure"] = True
+    shared["answer_strategy"] = _clean_author_prose(plan["answer_strategy"])
+    shared["chapter_sequence"] = [
+        {
+            "number": idx,
+            "section": row["section"],
+            **({"task": _clean_author_prose(row["task"])} if row.get("task") else {}),
+            **({"bridge": _clean_author_prose(row["bridge"])} if row.get("bridge") else {}),
+        }
+        for idx, row in enumerate(context["sections"], 1)
+    ]
+    shared["sections"] = [
+        _author_chapter_outline(chapter, idx)
+        for idx, chapter in enumerate(context["sections"], 1)
+    ]
+    shared["framework"] = {
+        key: _clean_author_prose(value)
+        for key, value in plan.get("framework", {}).items()
+        if key in ("core_concept", "prior_explanation", "gap", "theory_choice", "deduction", "increment")
+        and value
+    }
+    if plan.get("review_paths"):
+        shared["review_paths"] = _author_review_paths(plan["review_paths"])
+    if plan.get("review_synthesis"):
+        shared["review_synthesis"] = _clean_author_prose(plan["review_synthesis"])
+    if "research_findings" in context:
+        cleaned_findings = _clean_research_findings(context["research_findings"], context.get("matrix", {}).get("rows"))
+        if cleaned_findings:
+            shared["research_findings"] = cleaned_findings
+    source_ids = {
+        sid
+        for chapter in context["sections"]
+        for section in chapter.get("subsections", [])
+        for sid in section.get("source_ids", [])
+    }
+    for row in context.get("matrix", {}).get("rows", []):
+        source_ids.update(item["material_id"] for item in row.get("evidence", []))
+        source_ids.update(row.get("theory_source_ids", []))
+    selected = {key: val for key, val in context["source_catalog"].items() if key in source_ids}
+    shared["source_catalog"] = {
+        sid: _compact_source_entry(sid, entry) for sid, entry in selected.items()
+    }
+    shared["core_readings"] = {
+        key: _compact_core_reading(note)
+        for key, note in plan.get("core_readings", {}).items()
+        if key in source_ids
+    }
+    return {
+        "context_version": "full_v1",
+        "task": shared,
+        "previous_draft": previous,
+        "revision_requirements": feedback,
+    }
+
+
+def merge_scoped_revision(previous, revised, request):
+    if (request["base_draft_sha256"] != value_hash(previous)
+            or revised["pack_id"] != previous["pack_id"]):
+        raise ValueError("Section revision belongs to a different draft")
+    opening, sections = manuscript_parts(previous["manuscript"])
+    prefix, replacement = manuscript_parts(revised["manuscript"])
+    targets = {item["heading"] for item in request["section_revision"]}
+    if prefix.strip() or set(replacement) != targets or any(
+            item["section"] not in targets for item in revised["claims"]):
+        raise ValueError("Section revision exceeds the approved scope")
+    sections.update({key: value.rstrip() + "\n\n" for key, value in replacement.items()})
+    claims = [item for item in previous["claims"] if item["section"] not in targets] + revised["claims"]
+    references = {item["source_id"]: item for item in previous["references"]}
+    markers = {_strip_outer_parens(item["marker"]): item["source_id"] for item in previous["references"]}
+    for item in revised["references"]:
+        key, marker = item["source_id"], item["marker"]
+        norm = _strip_outer_parens(marker)
+        if (key in references and _strip_outer_parens(references[key]["marker"]) != norm
+                or markers.get(norm, key) != key):
+            raise ValueError("Section revision changed a shared citation definition")
+        references.setdefault(key, item)
+        markers[norm] = key
+    cited = {key for item in claims for key in item["source_ids"]}
+    body = opening + "".join(f"## {heading}\n{value}" for heading, value in sections.items()
+                              if heading != "参考文献")
+    refs = [item for key, item in references.items()
+            if key in cited or citation_marker_matches(item["marker"], body)]
+    text = body.rstrip() + "\n\n## 参考文献\n" + "\n".join(item["entry"] for item in refs) + "\n"
+    return dict(previous, manuscript=text, references=refs,
+                claims=[dict(item, claim_id=f"C{index:04d}") for index, item in enumerate(claims, 1)])
 
 
 def run_loop(task, work, provider=native_provider, context=None):
@@ -408,11 +914,16 @@ def run_loop(task, work, provider=native_provider, context=None):
         for number in range(1, 2 + revisions):
             folder = work / f'attempt_{number:03d}'
             folder.mkdir(exist_ok=True)
-            request = {'task': context, 'previous_draft': previous, 'revision_requirements': feedback}
+            request = full_rewrite_request(context, previous, feedback)
             chapter_drafts = []
+            scoped = (scoped_revision_request(context, previous, feedback)
+                      if previous and task.get("progressive_structure") else None)
+            if scoped is not None:
+                request = scoped
+                write(folder / "section_revision_request.json", scoped)
             if not previous and task.get("reviewed_writing_plan", {}).get("plan_contract") == "progressive_v2":
                 chapter_drafts = draft_chapters(provider, context, folder, used)
-                request.update(chapter_drafts=chapter_drafts, abstract_only=True)
+                request = abstract_chapters_request(context, chapter_drafts)
             if not (folder / 'author/provider_receipt.json').is_file():
                 archive_incomplete(folder / 'author')
             draft, author_receipt = provider('draft', request, folder / 'author')
@@ -425,9 +936,20 @@ def run_loop(task, work, provider=native_provider, context=None):
             if chapter_drafts:
                 draft = assemble_chapters(task, draft, [chapter['draft'] for chapter in chapter_drafts])
                 write(folder / 'assembled_draft.json', draft)
+            if scoped is not None:
+                draft = merge_scoped_revision(previous, draft, scoped)
+                write(folder / "merged_revision.json", draft)
             if previous is not None and task.get("reviewed_writing_plan", {}).get("plan_contract") == "progressive_v2":
-                write(folder / "revision_delta.json", revision_delta(previous, draft, feedback))
+                write(folder / "revision_delta.json", revision_delta(previous, draft, feedback,
+                                                                            merged_references=scoped is not None))
             intake = receive(task, draft)
+            if previous is not None:
+                before = load(work / f"attempt_{number - 1:03d}/intake.json")
+                write(folder / "revision_length.json", {
+                    "sections": revision_lengths(before["section_characters"], intake["section_characters"]),
+                    "before_total": sum(before["section_characters"].values()),
+                    "after_total": sum(intake["section_characters"].values()),
+                })
             if previous is not None and draft['manuscript'] == previous['manuscript']:
                 intake['errors'].append('返修稿未实际修改正文')
                 intake['status'] = 'needs_revision'
@@ -441,7 +963,26 @@ def run_loop(task, work, provider=native_provider, context=None):
             if intake['errors']:
                 feedback = {'machine_errors': intake['errors']}
             else:
-                request = {'task': context, 'draft': draft, 'content_sha256': intake['content_sha256']}
+                request = {
+                    'task': context, 'draft': draft, 'content_sha256': intake['content_sha256'],
+                    'review_focus': (
+                        '核对引言的社会学疑问、综述的认识推进、理论推导、章节分工、经验过程与结论回应。'
+                        '定位重复防御句，说明如何保留有证据功能的限定。'
+                        '每条问题注明位置、缺失推理及可用证据或可辩护的较窄主张，优先提出局部改法。'
+                    ),
+                }
+                if "length_report" in intake:
+                    request["length_report"] = intake["length_report"]
+                if scoped is not None:
+                    request["revision_focus"] = [
+                        {"heading": item["heading"], "issues": item["issues"]}
+                        for item in scoped["section_revision"]
+                    ]
+                saved_request = folder / "reviewer" / "request.json"
+                if saved_request.is_file():
+                    legacy = {key: value for key, value in request.items() if key != "review_focus"}
+                    if load(saved_request) == legacy:
+                        request = legacy
                 response, receipt = provider('review', request, folder / 'reviewer')
                 if any(Path(item['path']).name == 'provider_receipt.json' for item in receipt['files']):
                     if invocation_receipt(folder / 'reviewer', 'review', request) != receipt:
@@ -511,12 +1052,13 @@ def validate_delivery(work):
         if sorted(path.name for path in first.glob("chapter_*")) != expected_dirs:
             raise ValueError("Saved chapter directories differ from the reviewed plan")
         saved_chapters = []
-        context = load(first / expected_dirs[0] / "chapter_request.json")["task"]
+        original_request = load(first / expected_dirs[0] / "chapter_request.json")
+        legacy = not original_request.get("context_version")
+        context = original_request["task"] if legacy else author_context(task)
         for index, (name, ident) in enumerate(zip(expected_dirs, first_row["chapter_invocations"]), 1):
             chapter_dir = first / name
             chapter = context["sections"][index - 1]
-            expected_request = {"task": context, "chapter_only": chapter, "chapter_number": index,
-                                "prior_chapters": saved_chapters}
+            expected_request = chapter_request(context, chapter, index, saved_chapters, legacy=legacy)
             if (chapter != task["sections"][index - 1]
                     or expected_request != load(chapter_dir / "chapter_request.json")
                     or invocation_receipt(chapter_dir, "draft", expected_request) !=
@@ -530,7 +1072,9 @@ def validate_delivery(work):
             raise ValueError("Assembled text differs from the saved chapter responses")
     elif progressive:
         raise ValueError("Missing evidence of programmatic chapter assembly")
-    draft = load(folder / ('assembled_draft.json' if progressive and folder == first else 'author/response.json'))
+    merged = folder / "merged_revision.json"
+    draft = load(merged if merged.is_file() else folder / (
+        'assembled_draft.json' if progressive and folder == first else 'author/response.json'))
     intake = receive(task, draft)
     if intake != load(folder / 'intake.json') or draft['manuscript'] != (folder / 'manuscript.md').read_text(encoding='utf-8'):
         raise ValueError('最终稿件与技术门禁记录不一致')
@@ -541,8 +1085,16 @@ def validate_delivery(work):
         attempt = work / f"attempt_{row['attempt']:03d}"
         if progressive:
             current_draft = load(attempt / ('assembled_draft.json' if attempt == first else 'author/response.json'))
+            if (attempt / "section_revision_request.json").is_file():
+                scoped = load(attempt / "section_revision_request.json")
+                if scoped != scoped_revision_request(author_context(task), previous_draft, previous_feedback):
+                    raise ValueError("Section revision no longer matches the independently reviewed scope")
+                current_draft = merge_scoped_revision(previous_draft, current_draft, scoped)
+                if current_draft != load(attempt / "merged_revision.json"):
+                    raise ValueError("Stored section revision differs from its reconstruction")
             if previous_draft is not None and load(attempt / "revision_delta.json") != revision_delta(
-                    previous_draft, current_draft, previous_feedback):
+                    previous_draft, current_draft, previous_feedback,
+                    merged_references=(attempt / "merged_revision.json").is_file()):
                 raise ValueError("Revision differs from the authorized text changes")
             previous_draft = current_draft
             previous_intake = load(attempt / "intake.json")
@@ -578,7 +1130,9 @@ def export_delivery(work):
     if report['status'] != 'passed':
         raise ValueError('未通过独立审查，不得交付论文')
     final = Path(work) / f"attempt_{report['history'][-1]['attempt']:03d}"
-    return {'status': 'passed', 'destination': ('formal_candidate_single_delivery'
+    measurements = load(final / 'intake.json').get('length_report')
+    return {**({'length_report': measurements} if measurements else {}),
+            'status': 'passed', 'destination': ('formal_candidate_single_delivery'
                                                   if report['scope'] == 'formal_candidate'
                                                   else 'experimental_single_delivery'), 'scope': report['scope'],
             'formal_eligible': False, 'submission_enabled': False,

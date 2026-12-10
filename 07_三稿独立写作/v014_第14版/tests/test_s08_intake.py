@@ -91,7 +91,7 @@ class S08IntakeTest(unittest.TestCase):
             self.assertIn("经验发现", {row["section"] for row in task["sections"]})
             self.assertEqual(len(task["sections"]), 6)
             self.assertEqual(task["framework"], framework)
-            self.assertIn("自动论文文字要求", task["writing_requirements"])
+            self.assertIn("学术写作原则", task["writing_requirements"])
             self.assertIn("abstract", task["front_matter"])
             self.assertIn("references", task["end_matter"])
             contract = intake.binding(run, folder)

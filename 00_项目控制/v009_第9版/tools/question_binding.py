@@ -125,6 +125,14 @@ def binding(work, directory):
         if state.get("literature_tracks") and review_record["invocation_id"] == load(
                 previous / "theory_review/provider_receipt.json")["invocation_id"]:
             raise ValueError("A revised theory needs a new independent review invocation")
+    question_contract = frozen.get("question_contract")
+    if question_contract and (question_contract != state.get("question_contract")
+            or framework["core_question"] != question_contract["core_question"]):
+        raise ValueError("The framework must preserve the registered core academic question")
+    empirical_question = question_contract["empirical_question"] if question_contract else frozen["question"]
+    if receipt.get("reused_preliminary"):
+        from qual_materials import verify_reused_preliminary
+        verify_reused_preliminary(work, directory)
     method = frozen["research_method"]
     reviewed = state["history"][-1]
     from staged_topic import evidence_hash
@@ -134,7 +142,7 @@ def binding(work, directory):
             or frozen["evidence_sha256"] != evidence_hash(
                 work, state, work / "merged_literature.json", work / "initial/theories.json")
             or evidence_digest(reviewed) != frozen["review_sha256"]
-            or conversion["new_question"] != frozen["question"]
+            or conversion["new_question"] != empirical_question
             or conversion["core_question"] != framework["core_question"]
             or receipt["run_id"] != work.name or receipt["phase"] != "framework_collection"
             or receipt["conversion_sha256"] != evidence_digest(conversion)
@@ -147,7 +155,7 @@ def binding(work, directory):
         "question_id": "RQ-" + digest([work.name, "S08"])[:24],
         "semantic_version": digest([framework["core_question"], frozen["question"], method,
                                     frozen["design"], frozen["review_sha256"]]),
-        "core_question": framework["core_question"], "specific_question": frozen["question"],
+        "core_question": framework["core_question"], "specific_question": empirical_question,
         "method": method["path"], "freeze_sha256": file_hash(work / "s08_topic.json"),
         "framework_sha256": file_hash(directory / "framework.json"),
         "receipt_sha256": file_hash(directory / "material_receipt.json"),

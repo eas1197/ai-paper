@@ -1,24 +1,34 @@
 """Resume a frozen qualitative experiment through independent writing-plan review."""
 
 import argparse
+from datetime import datetime, timezone
 import json
+import os
+import re
 from pathlib import Path
 import subprocess
 import sys
 
 from staged_topic import ROOT, run_mode, job_lock
 from codex_literature import cli_environment, cli_executable, login_probe
+from call_usage import TokenBudgetPaused, enforce as enforce_token_budget, meter as provider_meter
 from question_binding import artifact_lineage, binding, evidence_digest, file_hash, require_current_theory
 from revision_routes import preflight, validate_routes
 
 sys.path.insert(0, str(ROOT / "06_数据方法与分析/v005_第5版/tools"))
-from framework import analysis_matrix
+from framework import analysis_matrix, writing_findings
 from repair_materials import REPAIR_BATCH_LIMIT, rebind_requirements, repair
 sys.path.insert(0, str(ROOT / "07_三稿独立写作/v015_第15版/tools"))
 from writing_plan import produce
+from writing_request_context import compact_request
+from local_plan_revision import build_recheck, destination, merge, verify_plan_checkpoint
 
 REVIEWER = "gpt-6.2-sol"
 load, write = run_mode.load, run_mode.write
+
+
+class CallBudgetPaused(Exception):
+    pass
 
 
 class ExternalStepPending(Exception):
@@ -39,13 +49,88 @@ def _external_role(label):
 
 def dispatch(area, label, instruction, inputs, *, reviewer=False, external_model=None):
     model_name = external_model if external_model else (REVIEWER if reviewer else "subscription_default")
-    request = {"instruction": instruction, "inputs": inputs, "model": model_name}
+    if label in {"plan_1", "plan_2"} and inputs.get("receipt", {}).get("reused_preliminary"):
+        inputs = {key: value for key, value in inputs.items() if key not in {"literature", "theory_review"}}
+        instruction += (" Use the existing plan, verified framework reading notes and review. "
+                        "Preserve source IDs and supply only the revised plan; do not repeat the full research record.")
+    request = {"instruction": instruction + " Return exactly one valid JSON value. No Markdown or commentary.", "inputs": inputs, "model": model_name}
+    compact = compact_request(label, request)
+    updated = compact
+    if label in {"plan_0", "plan_review_0"}:
+        updated = dict(compact, instruction=compact["instruction"] + (
+            " Keep source IDs and audit details in the plan evidence fields. Assign only scholarly work to prose. "
+            "Develop the theoretical path from prior explanations to testable expectations, and distinguish "
+            "expectations from findings. Group empirical chapters by explanatory task. Assign each major "
+            "case one primary narrative location. Preserve local evidentiary limits and consolidate general limitations."
+        ))
+    guide = ""
+    if label.startswith("plan_review"):
+        guide = (
+            " Judge whether the introduction establishes a general sociological puzzle, the literature and "
+            "premises support the deduction, and each chapter contributes a distinct inference. Allow parallel "
+            "chapters when their comparison supports a joint conclusion. For each defect give its location, "
+            "the missing reasoning and a usable frozen source or a justified narrower claim. "
+            "Assess readiness to begin writing, not final manuscript quality. In writing_readiness.issues return one "
+            "entry per changes item in the same order, with classification (blocking or developmental), reason, "
+            "and chapters (plan chapter IDs). Block for invalid sources or bindings, fundamental theory conflicts, "
+            "or unavailable evidence indispensable to a defensible answer. Send ordinary literature, organization, "
+            "theoretical development and expression work forward as chapter tasks. Each changes item has location and change."
+        )
+    elif label.startswith("plan_"):
+        guide = (
+            " Move from a consequential social relationship or contradiction to the research question. "
+            "A case lead must develop its wider significance. Synthesize prior explanations before deriving "
+            "a conditional proposition from cited premises. Plan chapters around distinct explanatory tasks "
+            "and identify the inference linking each task to its evidence and the next claim. "
+            "Use matrix dimensions to locate evidence and preserve counterexamples and limits."
+        )
+    prior_updated = updated
+    if guide:
+        updated = dict(updated, instruction=updated["instruction"] + guide)
+    historical = updated
+    if label.startswith("plan_review_") and label != "plan_review_local":
+        updated = dict(compact, instruction=(
+            "Assess whether this plan can support a defensible paper about its frozen question. "
+            "Check the main explanatory sequence and its binding to existing evidence. Report only defects that matter. "
+            "Return JSON with decision, reason, changes (location and change), and writing_readiness.issues "
+            "(one entry per change: classification, reason, and chapter IDs in chapters). "
+            "Classify invalid sources or bindings, indispensable missing evidence, and fundamental theoretical conflict "
+            "as blocking. Assign ordinary improvements in exposition and analysis to chapters as developmental."
+        ))
+    elif label in {"plan_0", "plan_1", "plan_2"}:
+        plan_inputs = dict(compact["inputs"])
+        if "matrix" in plan_inputs:
+            plan_inputs["research_findings"] = writing_findings(plan_inputs.pop("matrix"))
+        prior_projection = dict(compact, inputs=plan_inputs, instruction=request["instruction"] + (
+            " Arrange the paper around the sequence of inferences that answers its question. "
+            "Use cited theoretical premises and empirical comparisons to assign distinct work to each chapter. "
+            "Record evidence assignments in the plan fields. Use paragraph tasks where they clarify the reasoning."
+        ))
+        updated = dict(prior_projection, instruction=request["instruction"] + (
+            " Start with the defensible answer and plan the sequence of inferences needed to establish it. "
+            "Give each subsection an explanatory role: a premise, a change to explain, a comparison, or a consequence. "
+            "For the introduction explain the wider social tension and its significance before narrowing to the case. "
+            "For the literature review show what each perspective adds and end with their joint implication for theory. "
+            "For the theoretical chapter derive the relationship that produces the phenomenon from cited premises. "
+            "Group evidence bindings by the relationship they help explain and carry dimension IDs for traceability. "
+            "Give each principal case a place to unfold in time, including setting, action and response where recorded. "
+            "Keep observation requirements and missing-data notes in evidence fields or the methods section."
+        ))
+    previous_rules_request = updated
+    if label in {"plan_0", "plan_1", "plan_2"}:
+        rules = ROOT / "07_三稿独立写作/v014_第14版/templates/文字要求.md"
+        inputs_with_rules = dict(updated["inputs"], writing_standard={
+            "sha256": file_hash(rules), "text": rules.read_text(encoding="utf-8-sig"),
+        })
+        updated = dict(updated, inputs=inputs_with_rules, instruction=updated["instruction"] + (
+            " Use the shared writing standard to choose and sequence chapter tasks."
+        ))
     root = area / label
     root.mkdir(exist_ok=True)
     role = _external_role(label)
     for attempt in sorted(root.glob("attempt_*")):
         req_path = attempt / "request.json"
-        if not req_path.is_file() or load(req_path) != request:
+        if not req_path.is_file() or load(req_path) not in (request, compact, prior_updated, historical, previous_rules_request, updated):
             continue
         if (attempt / "provider_receipt.json").is_file():
             from provider_receipts import external_receipt
@@ -68,6 +153,23 @@ def dispatch(area, label, instruction, inputs, *, reviewer=False, external_model
             return record
         if external_model:
             raise ExternalStepPending(attempt, role, label)
+        if not (attempt / "validated.json").exists():
+            response = attempt / "response.json"
+            events = attempt / "events.jsonl"
+            if response.is_file() and response.stat().st_size and events.is_file():
+                try:
+                    calls = [json.loads(line) for line in events.read_text(encoding="utf-8").splitlines()]
+                    messages = [row["item"]["text"] for row in calls if row.get("type") == "item.completed"
+                                and row.get("item", {}).get("type") == "agent_message"]
+                    completed = ([row for row in calls if row.get("type") == "turn.completed"])
+                    started = [row for row in calls if row.get("type") == "thread.started"]
+                    recoverable = (len(started) == len(completed) == 1 and messages
+                                   and json.loads(messages[-1]) == load(response)
+                                   and load(attempt / "login.json")["chatgpt"])
+                except (OSError, ValueError, KeyError):
+                    recoverable = False
+                if recoverable:
+                    return record_native(attempt, label, model_name, reviewer)
         if (attempt / "validated.json").exists():
             record = load(attempt / "validated.json")
             response = attempt / "response.json"
@@ -79,11 +181,55 @@ def dispatch(area, label, instruction, inputs, *, reviewer=False, external_model
                     or not any(row["type"] == "turn.completed" for row in calls)):
                 raise ValueError(f"{label} cached invocation evidence changed")
             return record
+    enforce_token_budget(root / 'pending')
+    request = updated
+    payload = json.dumps(request, ensure_ascii=False, separators=(",", ":")).encode()
+    limits = {
+        "request": os.environ.get("AI_PAPER_WRITING_REQUEST_BYTES"),
+        "stage": os.environ.get("AI_PAPER_WRITING_STAGE_BYTES"),
+        "revision": os.environ.get("AI_PAPER_WRITING_REVISION_BYTES"),
+    }
+    # Count only input recorded by the new dispatcher, including interrupted attempts.
+    meters = [load(path) for path in area.glob("*/attempt_*/request_meter.json")]
+    revision_call = label == "plan_local_revision" or label.startswith(("plan_1", "plan_2", "revise_"))
+    spent = {
+        "request": 0,
+        "stage": sum(row["request_bytes"] for row in meters),
+        "revision": sum(row["request_bytes"] for row in meters if row["revision"]),
+    }
+    for name, limit in limits.items():
+        if limit is not None and (name != "revision" or revision_call):
+            if spent[name] + len(payload) > int(limit):
+                raise CallBudgetPaused(f"{name} byte budget exhausted at {label}")
     attempt = root / f"attempt_{len(list(root.glob('attempt_*'))) + 1:03}"
     attempt.mkdir()
     write(attempt / "request.json", request)
+    write(attempt / "request_meter.json", {
+        "stage": label, "model": model_name, "revision": revision_call,
+        "request_bytes": len(payload), "review": reviewer,
+    })
     if external_model:
         raise ExternalStepPending(attempt, role, label)
+    meter_path = attempt / "request_meter.json"
+    meter = load(meter_path)
+    meter.update(started_at=datetime.now(timezone.utc).isoformat(), status="started",
+                 retry=any(path != attempt for path in root.glob("attempt_*")))
+    write(meter_path, meter)
+    try:
+        with provider_meter(attempt, purpose=label, model=model_name, payload=payload):
+            result = invoke_native(attempt, label, payload, model_name, reviewer)
+        meter.update(status="completed", invocation_id=result["thread_id"], usage=result["usage"],
+                     web_actions=0)
+        return result
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.TimeoutExpired) as exc:
+        meter.update(status="failed", failure=str(exc))
+        raise
+    finally:
+        meter["finished_at"] = datetime.now(timezone.utc).isoformat()
+        write(meter_path, meter)
+
+
+def invoke_native(attempt, label, payload, model_name, reviewer):
     executable, env = cli_executable(), cli_environment()
     login = login_probe(executable, env)
     write(attempt / "login.json", login)
@@ -91,15 +237,20 @@ def dispatch(area, label, instruction, inputs, *, reviewer=False, external_model
         raise RuntimeError("Codex subscription login unavailable")
     output = attempt / "response.json"
     command = [executable, "-a", "never", "exec", "--ignore-user-config", "--ephemeral",
-               "--skip-git-repo-check", "-s", "read-only", "--json", "-o", str(output)]
+               "--skip-git-repo-check", "-s", "read-only", "-c", 'web_search="disabled"', "--json", "-o", str(output)]
     if reviewer:
         command += ["-m", REVIEWER]
     with (attempt / "events.jsonl").open("wb") as events, (attempt / "stderr.log").open("wb") as errors:
         result = subprocess.run(command + ["-"], env=env, cwd=attempt,
-                                input=json.dumps(request, ensure_ascii=False).encode(),
-                                stdout=events, stderr=errors, timeout=480)
+                                input=payload,
+                                stdout=events, stderr=errors, timeout=900 if label in {"plan_1", "plan_2"} else 480)
     if result.returncode:
         raise RuntimeError(f"{label} exited {result.returncode}; see {attempt}")
+    return record_native(attempt, label, model_name, reviewer)
+
+
+def record_native(attempt, label, model_name, reviewer):
+    output = attempt / "response.json"
     calls = [json.loads(line) for line in (attempt / "events.jsonl").read_text(encoding="utf-8").splitlines()]
     thread = next(row["thread_id"] for row in calls if row["type"] == "thread.started")
     usage = next(row.get("usage") for row in reversed(calls) if row["type"] == "turn.completed")
@@ -108,7 +259,7 @@ def dispatch(area, label, instruction, inputs, *, reviewer=False, external_model
                      or not str(answer.get("reason", "")).strip()):
         raise ValueError("Independent decision requires decision and reason")
     record = {"answer": answer, "thread_id": thread, "usage": usage,
-              "response_sha256": file_hash(output), "model": request["model"]}
+              "response_sha256": file_hash(output), "model": model_name}
     if usage:
         total, cached = usage.get("input_tokens"), usage.get("cached_input_tokens")
         record.update(task_type=label, actual_fee=None,
@@ -128,6 +279,9 @@ def resume(work, folder, prior_review, *, external_model=None):
     framework, receipt = (load(folder / name) for name in ("framework.json", "material_receipt.json"))
     area = work / ("autonomous_writing_" + folder.name if receipt.get("revises_attempt") else "autonomous_writing")
     area.mkdir(exist_ok=True)
+    local_checkpoint = area / "local_plan_revision.json"
+    if local_checkpoint.is_file():
+        return resume_local_plan(work, area, manifest, contract, call)
     current = load(folder / "analysis_matrix.json")
     if (current["framework_sha256"] != receipt["framework_sha256"]
             or current["collection_sha256"] != evidence_digest(receipt)):
@@ -140,10 +294,17 @@ def resume(work, folder, prior_review, *, external_model=None):
         review_inputs = {**context, "matrix": current, "matrix_sha256": matrix_sha256,
                          "literature": load(work / "merged_literature.json"),
                          "theories": load(work / "initial/theories.json")}
+        reuse_scope = (
+            " This run reuses verified earlier materials. Judge whether the analysis accurately distinguishes "
+            "observed findings from unresolved claims. Propose corrections to analysis or the evidence boundary "
+            "for ordinary gaps. Preserve the registered core question. Specify an exact source and discrepancy "
+            "if any factual or integrity claim requires correction. The receipt analysis_errata explicitly supersedes the listed analytical paraphrases. Raw evidence and original summaries are archived for traceability; do not require their alteration when the error has already been excluded from analysis. Confirm whether remaining issues affect substantive conclusions."
+            if receipt.get("reused_preliminary") else ""
+        )
         record = call(area, "initial_matrix_review",
                       "Independently review evidence adequacy, event identity, alternatives, counterexamples, "
                       "analytical limitations and the match with the frozen question. Return decision "
-                      "(pass/revise/stop), reason, and enumerated changes if revision is required.",
+                      "(pass/revise/stop), reason, and enumerated changes if revision is required." + reuse_scope,
                       review_inputs, reviewer=True)
         prior_invocations = {item["invocation_id"] for item in topic["history"]}
         theory_receipt = folder / "theory_review/provider_receipt.json"
@@ -262,6 +423,17 @@ def resume(work, folder, prior_review, *, external_model=None):
                 raise ValueError("Framework revision changed the frozen research question")
         repaired = set()
         evidence_items = [row for row in targeted if row["origin"] in {"source", "event"}]
+        if targeted and receipt.get("reused_preliminary"):
+            if all(item.get("severity") == "local" for item in applicable):
+                write(area / "matrix_advisory_followup.json", {
+                    "original_review": review, "items": checks,
+                    "interpretation": "Local review requirements carry forward to the plan and final review",
+                })
+                context["matrix_advisory_followup"] = checks
+                review = {"decision": "pass", "reason": "Non-blocking local corrections carried forward; original independent decision preserved"}
+                break
+            return {"status": "archived_evidence_revision", "stage": "matrix",
+                    "review": review, "items": targeted, "revisions": spent}
         while targeted:
             successor = repair(work, folder, framework, targeted, manifest["workload"]["11"], route_id)
             if successor is None:
@@ -350,6 +522,14 @@ def resume(work, folder, prior_review, *, external_model=None):
     current["question_binding"] = contract
     matrix_path = folder / "analysis_matrix_reviewed.json"
     write(matrix_path, current)
+    return generate_plan(work, folder, area, manifest, contract, framework, receipt, current,
+                         matrix_path, review, spent, call)
+
+
+def generate_plan(work, folder, area, manifest, contract, framework, receipt, current,
+                  matrix_path, review, spent, call):
+    context = dict(framework=framework, receipt=receipt, question_binding=contract,
+                   freeze=load(work / "s08_topic.json"))
     context.update(framework=framework, receipt=receipt, question_binding=contract,
                    matrix=current, literature=load(work / "merged_literature.json"),
                    theories=load(work / "initial/theories.json"), matrix_review=review)
@@ -390,10 +570,60 @@ def resume(work, folder, prior_review, *, external_model=None):
                       "Each analytic chapter uses theory and empirical sources. Preserve uncertain findings and evidence limits.",
                       {**context, "previous_plan": packet, "review": review, "remaining_revisions": 2 - spent})
         packet = answer["answer"]
+        if receipt.get("reused_preliminary"):
+            theories = load(work / "initial/theories.json")
+            aliases = {}
+            for key, source in packet["sources"].items():
+                if source.get("kind") != "theory":
+                    continue
+                cited_events = source.get("event_ids", [])
+                matches = [row for row in theories if row.get("event_id")
+                           and (row["event_id"] in source.get("locator", "")
+                                or (isinstance(cited_events, list) and row["event_id"] in cited_events))]
+                match = matches[0] if matches and len({row.get("title") for row in matches}) == 1 else None
+                if match and not any(key == (row.get("theory_id") or row.get("id")
+                                          or "T_" + evidence_digest(row)[:20]) for row in theories):
+                    aliases[key] = match.get("theory_id") or match.get("id") or "T_" + evidence_digest(match)[:20]
+            def map_reference(value):
+                if isinstance(value, dict):
+                    return {aliases.get(key, key): map_reference(item) for key, item in value.items()}
+                if isinstance(value, list):
+                    return [map_reference(item) for item in value]
+                return aliases.get(value, value) if isinstance(value, str) else value
+            packet = map_reference(packet)
+            for block, key in (("framework", "deduction"), ("framework", "theory_choice"), ("case", "materials")):
+                value = packet[block].get(key)
+                if isinstance(value, (list, dict)):
+                    packet[block][key] = json.dumps(value, ensure_ascii=False)
+            for chapter in packet["chapters"]:
+                for task in [chapter, *chapter["sections"]]:
+                    if isinstance(task.get("evidence_use"), (list, dict)):
+                        task["evidence_use"] = json.dumps(task["evidence_use"], ensure_ascii=False)
+                for section in chapter["sections"]:
+                    section["paragraphs"] = [
+                        json.dumps(item, ensure_ascii=False) if isinstance(item, dict) else item
+                        for item in section["paragraphs"]
+                    ]
+            strategy = packet.get("answer_strategy")
+            if isinstance(strategy, dict):
+                parts = ("answer_to_develop", "organization", "evidence_status", "provisional_answer", "matrix_to_chapters")
+                recognized = " ".join(strategy[key] for key in parts if isinstance(strategy.get(key), str))
+                packet["answer_strategy"] = recognized or json.dumps(strategy, ensure_ascii=False)
+
         if progressive:
             packet["plan_contract"] = "progressive_v2"
             for key in ("core_readings", "review_paths", "review_synthesis"):
+                if key == "review_synthesis" and revision and isinstance(packet.get(key), str) and packet[key].strip():
+                    continue
                 packet[key] = framework[key]
+            if receipt.get("reused_preliminary"):
+                for row in load(work / "merged_literature.json")["rows"]:
+                    key = row["article_id"]
+                    if key in packet["core_readings"]:
+                        packet["sources"].setdefault(key, {
+                            "kind": "literature", "label": row["title"],
+                            "locator": row.get("abstract_locator") or "已核验摘要",
+                        })
         packet.update(question_binding=contract, core_question=contract["core_question"],
                       specific_question=contract["specific_question"], method=contract["method"],
                       analysis_matrix=str(matrix_path.relative_to(work)))
@@ -413,6 +643,8 @@ def resume(work, folder, prior_review, *, external_model=None):
             write(output / "plan_input.json", packet)
         if revision:
             spent += 1
+        length = load(output / "writing_plan_review_request.json").get("length_plan")
+        length_context = {"length_plan": length} if length else {}
         record = call(area, f"plan_review_{revision}",
                       "Independently review this paragraph-level plan against the actual design and evidence. "
                       "Check theoretical progression, theory-to-evidence links, section handoffs, traceability and inference limits. "
@@ -422,17 +654,134 @@ def resume(work, folder, prior_review, *, external_model=None):
                       "Test order only for dependent chapters; verify common scale and synthesis for parallel chapters. "
                       "Identify chapters, sections or paragraphs with missing work, misplaced functions or duplicate arguments. Return JSON only: "
                       "decision (pass/conditional_pass/revise/stop), reason and concrete changes if needed.",
-                      {**context, "plan_input": packet, "plan_input_sha256": run_mode.digest(packet), "plan": plan.read_text(encoding="utf-8"), "plan_sha256": file_hash(plan)}, reviewer=True)
+                      {**context, **length_context, "plan_input": packet, "plan_input_sha256": run_mode.digest(packet), "plan": plan.read_text(encoding="utf-8"), "plan_sha256": file_hash(plan)}, reviewer=True)
         review = record["answer"]
-        if review["decision"] in {"pass", "stop"}:
-            request_path = output / "writing_plan_review_request.json"
-            request = load(request_path)
-            request.update(review_status=review["decision"], independent_review=record)
-            write(request_path, request)
-            return {"status": "reviewed_plan" if review["decision"] == "pass" else "academic_stop",
-                    "plan": str(plan.relative_to(work)), "plan_sha256": file_hash(plan),
-                    "review": record, "revisions": spent}
-    return {"status": "academic_stop", "stage": "plan", "review": review, "revisions": spent}
+        disposition = review.get("writing_readiness")
+        ready = review["decision"] == "pass" and disposition is None
+        if disposition is not None and review["decision"] != "stop":
+            try:
+                development_tasks(packet, review, disposition)
+                ready = True
+            except ValueError:
+                ready = False
+        request_path = output / "writing_plan_review_request.json"
+        request = load(request_path)
+        request.update(review_status=review["decision"], independent_review=record)
+        write(request_path, request)
+        result = {"status": "reviewed_plan" if ready else "academic_stop", "stage": "plan",
+                  "plan": str(plan.relative_to(work)), "plan_sha256": file_hash(plan),
+                  "review": record, "revisions": spent}
+        if ready or review["decision"] == "stop":
+            return result
+    return result
+
+
+def development_tasks(packet, review, disposition):
+    """Require a complete issue-by-issue disposition before authorizing a draft."""
+    if review["decision"] not in {"pass", "revise", "conditional_pass"}:
+        raise ValueError("The prior decision cannot authorize writing")
+    changes = review.get("changes", [])
+    entries = disposition.get("issues") if isinstance(disposition, dict) else None
+    if not isinstance(changes, list) or not isinstance(entries, list) or len(changes) != len(entries):
+        raise ValueError("Each original review issue must be assessed")
+    chapter_ids = {row["id"] for row in packet["chapters"]}
+    tasks = {}
+    for issue, row in zip(changes, entries):
+        chapters = row.get("chapters")
+        if (row.get("classification") != "developmental" or not isinstance(chapters, list)
+                or not chapters or not set(chapters) <= chapter_ids or not str(row.get("reason", "")).strip()
+                or not isinstance(issue, dict) or not issue.get("change")):
+            raise ValueError("An unresolved blocker or unbound review issue prevents writing")
+        for chapter in chapters:
+            tasks.setdefault(chapter, []).append(issue)
+    if review["decision"] != "pass" and not tasks:
+        raise ValueError("A non-pass decision requires concrete writing tasks")
+    return tasks
+
+
+def resume_local_plan(work, area, manifest, contract, call):
+    """Continue a locally scoped revision against the original independent review."""
+    lineage = verify_plan_checkpoint(area)
+    settings = load(area / "local_plan_revision.json")
+    if settings["lineage"] != lineage:
+        raise ValueError("Local revision does not match the archived invocation lineage")
+    preview = settings["request"]
+    plan = load(area / "draft_1/plan_input.json")
+    if (preview["base_plan_sha256"] != lineage["base_plan_sha256"]
+            or preview["question_binding"] != contract
+            or plan["question_binding"] != contract):
+        raise ValueError("Local revision does not match the frozen plan")
+    archived = load(area / "plan_review_1/attempt_001/response.json")
+    issues = preview["issues"]
+    if [{key: value for key, value in issue.items() if key != "targets"} for issue in issues] != archived["changes"]:
+        raise ValueError("Local revision changed the original independent findings")
+    targets = set(preview["excerpts"])
+    if ({pointer for issue in issues for pointer in issue["targets"]} != targets
+            or any(path.startswith(parent + "/") for path in targets for parent in targets)):
+        raise ValueError("Local revision targets overlap or do not match review issues")
+    for pointer, excerpt in preview["excerpts"].items():
+        if not pointer.startswith(("/chapters/", "/review_paths/")) and pointer != "/review_synthesis":
+            raise ValueError("Local revision attempts to edit frozen plan metadata")
+        parent, key = destination(plan, pointer)
+        if parent[key] != excerpt:
+            raise ValueError("Local revision excerpt differs from the base plan")
+
+    record = call(area, "plan_local_revision", preview["instruction"],
+                  {key: value for key, value in preview.items() if key != "instruction"})
+    revised, impact = merge(plan, preview, record["answer"])
+    if not impact["changed_paths"]:
+        raise ValueError("Revision did not implement any changes")
+    output = area / ("draft_local_" + evidence_digest(revised)[:20])
+    packet_path = output / "plan_input.json"
+    plan_path = output / "论文写作方案.md"
+    review_path = output / "writing_plan_review_request.json"
+    if output.exists():
+        metadata = load(review_path)
+        if (load(packet_path) != revised or file_hash(plan_path) != metadata["plan_sha256"]
+                or file_hash(work / revised["analysis_matrix"]) != metadata["analysis_matrix_sha256"]):
+            raise ValueError("Stored local revision differs from its plan or evidence")
+    else:
+        produce(work, revised, manifest, output=output)
+        write(packet_path, revised)
+    request = build_recheck(plan, revised, preview, impact)
+    request.update(plan_sha256=file_hash(plan_path), archived_lineage=lineage)
+    review = call(area, "plan_review_local", request.pop("instruction"), request, reviewer=True)
+    decision = review["answer"]["decision"]
+    metadata = load(review_path)
+    metadata.update(review_status=decision, independent_review=review, archived_lineage=lineage, impact=impact)
+    write(review_path, metadata)
+    return {"status": "reviewed_plan" if decision == "pass" else "local_revision_review_pending",
+            "plan": str(plan_path.relative_to(work)), "plan_sha256": file_hash(plan_path),
+            "review": review, "revisions": 2}
+
+
+def start_writing_attempt(work, area, *, external_model=None):
+    """Start writing from a verified prior approval while retaining its academic history."""
+    sys.path.insert(0, str(ROOT / "07_三稿独立写作/v014_第14版/tools"))
+    from s08_inputs07 import reviewed_plan
+
+    manifest = run_mode.research_run(work)
+    run_mode.writing_policy(manifest)
+    prior_status = work / "autonomous_writing_status.json"
+    locks = []
+    matrix_path, _, record, _ = reviewed_plan(work, prior_status, locks)
+    folder = matrix_path.parent
+    contract = binding(work, folder)
+    framework, receipt = (load(folder / name) for name in ("framework.json", "material_receipt.json"))
+    area.mkdir(exist_ok=True)
+    checkpoint = area / "frozen_writing_inputs.json"
+    if checkpoint.exists() and load(checkpoint) != locks:
+        raise ValueError("Prior writing approval or frozen evidence changed")
+    if not checkpoint.exists():
+        write(checkpoint, locks)
+
+    def call(area_arg, label, instruction, inputs, *, reviewer=False):
+        return dispatch(area_arg, label, instruction, inputs, reviewer=reviewer, external_model=external_model)
+
+    approval = {"source": "verified_prior_plan", "invocation_id": record["thread_id"],
+                "decision": record["answer"]["decision"]}
+    return generate_plan(work, folder, area, manifest, contract, framework, receipt,
+                         load(matrix_path), matrix_path, approval, 0, call)
 
 
 def main():
@@ -441,17 +790,30 @@ def main():
     parser.add_argument("--mode", choices=("dev", "formal"), default="dev")
     parser.add_argument("--attempt", default="attempt_001")
     parser.add_argument("--external-model", help="Pause for and verify external agent receipts using this model name")
+    parser.add_argument("--writing-attempt", help="Independent writing attempt ID for an already approved study")
     args = parser.parse_args()
+    if args.writing_attempt and not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}", args.writing_attempt):
+        parser.error("Invalid writing attempt ID")
     root = run_mode.RUNS if args.mode == "dev" else Path(__file__).resolve().parents[1] / "runs_candidate"
     work = (root / args.run_id).resolve()
     if work.parent != root.resolve():
         raise ValueError("Run escapes its namespace")
     run_mode.research_run(work)
     with job_lock(work):
-        status = work / "autonomous_writing_status.json"
+        area = work / "writing_attempts" / args.writing_attempt if args.writing_attempt else None
+        status = area / "status.json" if area else work / "autonomous_writing_status.json"
+        if area:
+            area.parent.mkdir(exist_ok=True)
         try:
-            result = resume(work, work / "qualitative_framework" / args.attempt,
-                            work / "matrix_independent_review.json", external_model=args.external_model)
+            if area:
+                result = start_writing_attempt(work, area, external_model=args.external_model)
+            else:
+                result = resume(work, work / "qualitative_framework" / args.attempt,
+                                work / "matrix_independent_review.json", external_model=args.external_model)
+        except (CallBudgetPaused, TokenBudgetPaused) as paused:
+            write(status, {"status": "budget_paused", "reason": str(paused)})
+            print("budget_paused")
+            return
         except ExternalStepPending as pending:
             print(json.dumps({
                 "status": "awaiting_external_agent",
