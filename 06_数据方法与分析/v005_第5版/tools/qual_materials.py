@@ -13,7 +13,7 @@ sys.path[:0] = [str(ROOT / "04_议题文献与现实/v012_第12版/tools"),
                 str(ROOT / "00_项目控制/v007_第7版/tools"),
                 str(ROOT / "00_项目控制/v009_第9版/tools"),
                 str(ROOT / "07_三稿独立写作/v015_第15版/tools")]
-from event_protocol import EVERYDAY_ACCOUNTS, PUBLIC_EVENT_SOURCES
+from event_protocol import EVERYDAY_ACCOUNTS, PUBLIC_EVENT_SOURCES, traceable_source
 from method_paths import select_method, verify_material_review
 from native_library import registry
 from run_mode import research_run
@@ -56,6 +56,30 @@ def validate_conversion(packet):
         raise ValueError("State the method-specific qualitative question")
 
 
+def _material_url(url):
+    if not isinstance(url, str):
+        return None
+    canonical = web_url(url)
+    if canonical:
+        return canonical
+    if traceable_source(url):
+        return url.strip()
+    return None
+
+
+def _material_event(url, trace):
+    canonical = _material_url(url)
+    if not canonical:
+        return None
+    if canonical.startswith("https://"):
+        return url_event(url, trace)
+    return next(
+        (event["id"] for event in reversed(trace)
+         if any(_material_url(row.get("url")) == canonical for row in event.get("results", []))),
+        None,
+    )
+
+
 def external_materials_batch(path, archive=None):
     data = load(path)
     if (not isinstance(data, dict)
@@ -70,10 +94,11 @@ def external_materials_batch(path, archive=None):
         url = item["url"]
         parsed = urlsplit(url)
         snapshot = contained(path.parent, item["file"])
-        if (parsed.scheme != "https" or parsed.username is not None or not web_url(url)
-                or web_url(url) in seen or sha(snapshot) != item["sha256"]):
+        canonical = _material_url(url)
+        if (parsed.username is not None or not canonical
+                or canonical in seen or sha(snapshot) != item["sha256"]):
             raise ValueError("Invalid, duplicate or changed qualitative web snapshot")
-        seen.add(web_url(url))
+        seen.add(canonical)
         snippet = snapshot.read_text(encoding="utf-8-sig")
         if not snippet.strip():
             raise ValueError("Empty qualitative web snapshot")
@@ -119,7 +144,7 @@ def read_materials(folder, budget):
         extra = {}
     candidates, excluded = [], []
     for row in result["materials"]:
-        event = url_event(row["url"], trace)
+        event = _material_event(row["url"], trace)
         if (not event or row.get("kind") not in KINDS - {"researcher_inference"}
                 or row.get("path") not in PATHS
                 or any(not row.get(key, "").strip() for key in FIELDS)):

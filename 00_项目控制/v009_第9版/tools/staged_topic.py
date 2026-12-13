@@ -27,6 +27,7 @@ from native_receiving import receive
 from method_paths import PATHS, select_method, verify_material_review
 from event_protocol import (FIRSTHAND_OBSERVATION, OBSERVATION, PUBLIC_EVENT_SOURCES,
                             compare_events, firsthand_events, validate_exchange)
+from academic_question import academic_discovery
 
 POLICY = load(VERSION / "search_policy.json")
 SCHEMA = ROOT / REGISTRY["modules"]["04"] / "templates/native_response.schema.json"
@@ -290,11 +291,12 @@ def search(work, state, phase, resume, *, budget_migration=None, external=None, 
               "journals": journals, "max_batches": budget.get("max_batches", 3),
               "timeout_seconds": budget.get("timeout_seconds", 720),
               "excluded_titles": [row["title"] for row in initial["rows"]] if initial else []}
-    if limits is FUNNEL_LITERATURE and phase == "supplemental":
+    if limits is FUNNEL_LITERATURE:
         config["funnel_literature"] = "3+30"
-        prior_config = load(folder / "checkpoint.json")["config"] if resume else None
-        if external is None and (prior_config is None or "native_actions_per_batch" in prior_config):
-            config.update(native_actions_per_batch=10, papers_per_batch=5)
+        if phase == "supplemental":
+            prior_config = load(folder / "checkpoint.json")["config"] if resume else None
+            if external is None and (prior_config is None or "native_actions_per_batch" in prior_config):
+                config.update(native_actions_per_batch=10, papers_per_batch=5)
     if state.get("literature_tracks"):
         allocation = {"zh": 2, "en": 1} if screening else track_allocation(state, phase)
         english = POLICY["journals"][-2:]
@@ -1166,18 +1168,8 @@ def prepare(work, state):
                     "research_route": "B", "review_policy": "light",
                     "source_instruction": FIRSTHAND_OBSERVATION if state.get("firsthand_observation") else PUBLIC_EVENT_SOURCES,
                     **({"candidate_screening_instruction": (
-                        "先从同组材料开放探索多个真正不同的解释问题。留意社会关系、规范期待、行动逻辑、"
-                        "资源与权力如何形成和改变。材料可以共同启发问题，无须具有同类结果；分别说明各条材料的作用和缺口。"
-                        "区分四层：现实疑问用日常语言说清生活中哪里令人困惑；"
-                        "核心学术问题用含义明确的学术概念提出需要解释的社会关系、行动机制或理论关系；"
-                        "具体研究问题把该问题落实到可观察的经验情境；研究设计另写未来如何比较、取证和检验反例。"
-                        "核心学术问题原则上用一句简洁、明确、自然的完整问句。让没读过原帖的人直接知道研究谁或什么关系、"
-                        "发生了什么、哪一点需要解释。问句只留理解问题所必需的限定，把操作化定义、观察指标和复杂样本条件留在研究设计。"
-                        "保留能准确指认社会关系或机制的学术概念，删去空泛术语、套话和概念堆叠。"
-                        "仅把现实疑问换成更正式的措辞，仍未形成核心学术问题。"
-                        "具体研究问题同样能独立读懂，以交代经验场景所需的信息为限。以解释价值判断学术性。"
-                        "用竞争解释或适用条件说明抽象化增加了什么认识。只换词、扩大范围或排序行动步骤不足以提升问题。"
-                        "查文献前按解释价值、理论潜力和可能的反例比较各题；初始材料强弱是线索，正式可比性与证据充分性留到设计评估。"
+                        academic_discovery(state.get("discipline", "社会学"))
+                        + "\n以下是既有分阶段入口的交接格式，简要另记未来比较、取证及反例检验的设计方向。"
                         "在 exchange.candidate_screening 填写 candidates、selected_question、comparison_reason。"
                         "每个候选保留 question（具体研究问题）、event_ids、common_basis、mechanism、explanatory_value 和 decision_reason，"
                         "并写 empirical_puzzle（现实疑问）、academic_question（核心学术问题）、design（研究设计）。"
@@ -1337,6 +1329,13 @@ def main():
     if sys.argv[1:2] == ["funnel"]:
         from topic_funnel import main as funnel_main
         return funnel_main(sys.argv[2:])
+    if sys.argv[1:2] == ["handoff"]:
+        from topic_selection import open_formal_from_handoff
+        parser = argparse.ArgumentParser(description="Open a formal 3+30 candidate from research_handoff.json")
+        parser.add_argument("target", help="Funnel run ID, funnel directory, or research_handoff.json path")
+        opts = parser.parse_args(sys.argv[2:])
+        print(json.dumps(open_formal_from_handoff(opts.target), ensure_ascii=True, indent=2))
+        return
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("init", "research", "reality", "exchange", "issue", "initial", "supplemental", "advance", "review", "prepare", "status", "s08"))
     parser.add_argument("run_id")

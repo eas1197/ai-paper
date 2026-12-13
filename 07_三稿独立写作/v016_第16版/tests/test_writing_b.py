@@ -154,6 +154,49 @@ def _sample_outline_v3() -> dict:
 
 
 class WritingB3PipelineTest(unittest.TestCase):
+    def test_qualitative_reasoning_survives_handoff(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = _make_fake_upstream(Path(tmp))
+            work = Path(tmp) / "writing"
+            lit = src / "merged_literature.json"
+            data = load_json(lit)
+            data["rows"][0].update(abstract_excerpt="摘要原句", abstract_locator="首页", reading_mode="abstract_only")
+            lit.write_text(json.dumps(data), encoding="utf-8")
+            ingest_candidate_run(src, work)
+            frozen = load_json(work / "clean_brief.json")
+            request = build_outline_request(work, target_words=17000)
+            brief = request["clean_brief"]
+            self.assertEqual(brief["provisional_explanations"], frozen["propositions_or_hypotheses"])
+            self.assertEqual(brief["literature"][0]["abstract_locator"], "首页")
+            self.assertEqual(brief["literature"][0]["abstract_excerpt"], "摘要原句")
+            self.assertEqual(brief["research_question"], frozen["research_question"])
+            self.assertIn("共同评述", request["instruction"])
+            self.assertNotIn("一层对一点", request["instruction"])
+            outline = _sample_outline_v3()
+            outline["framework_layers"].pop()
+            sel = outline["selections"]
+            sel["framework"].update(derivation_mode="4", reason="同一行为的关系解释")
+            sel["analysis"]["structure"] = "3"
+            sel["literature"]["reason"] = "两种解释的共同前提"
+            result = save_outline(work, outline)
+            self.assertEqual(result["errors"], [])
+            draft = build_draft_request(work)
+            self.assertEqual(draft["outline"]["selections"], sel)
+            self.assertNotIn("propositions_or_hypotheses", draft["clean_brief"])
+            self.assertEqual(load_json(work / "clean_brief.json"), frozen)
+            self.assertIn("跨研究推导", (work / "细纲.md").read_text(encoding="utf8"))
+
+    def test_quantitative_hypotheses_are_preserved(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            brief = {"route": "quantitative", "propositions_or_hypotheses": ["H1"]}
+            (work / "clean_brief.json").write_text(json.dumps(brief), encoding="utf8")
+            (work / "outline.json").write_text("{}", encoding="utf8")
+            request = build_outline_request(work)
+            self.assertNotIn("4", request["structure_library"]["modules"]["framework"]["qualitative_derivation_options"])
+            self.assertEqual(request["clean_brief"]["propositions_or_hypotheses"], ["H1"])
+            self.assertEqual(build_draft_request(work)["clean_brief"], brief)
+
     def test_end_to_end_b3_pipeline(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)

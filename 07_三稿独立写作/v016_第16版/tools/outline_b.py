@@ -18,16 +18,52 @@ QUAL_ENUM_TASK_RE = re.compile(
 )
 
 
-def load_structure_library() -> dict:
-    return load_json(STRUCTURE_LIB)
+def load_structure_library(route=None) -> dict:
+    lib = load_json(STRUCTURE_LIB)
+    return qualitative_structure(lib) if route == "qualitative" else lib
+
+
+def qualitative_structure(lib: dict) -> dict:
+    """Adapt a freshly loaded library for qualitative writing only."""
+    lib["usage"] = "先从文献与经验之间提出解释，再选择适合展开论证的结构和篇幅。"
+    modules = lib["modules"]
+    lit = modules["literature"]
+    lit["goal"] = "让后一组研究回应前一组留下的问题，最后共同评述各组解释合起来仍待解释的关系。"
+    lit["grouping_requirements"]["within_group_logic"] = [
+        "围绕实质判断组织段落，交代适用条件。分歧、互补或延伸按文献实际关系展开。",
+        "说明另一组研究的发现怎样改变前一组判断。避免按组各报一个空白。"]
+    fw = modules["framework"]
+    fw["goal"] = "从共同评述提出的疑问推导解释，说明它改变了已有解释的哪一步。"
+    fw["forbidden"][1] = "分析层次需要明确的推导依据，不能仅凭材料分组确定。"
+    fw["qualitative_derivation_options"]["4"] = "跨研究推导：将一项研究的发现带入另一项解释，重新判断其前提、过程或适用条件。"
+    fw["qualitative_concept_anchored_steps"] = [
+        "提出解释关系，选择能说清关系的概念。已有概念足够时直接沿用。",
+        "交代推导依据及另一种合理解释，说明两种解释在什么情形下会有不同理解。",
+        "分析层次用来组织追问。实质发现、例外及解释的修正由经验章节展开。"]
+    ana = modules["analysis"]
+    ana["qualitative_structure_options"]["3"] = "围绕同一关系作跨案或跨层次比较，允许数章共同回答一个问题。"
+    ana["rules"] = ["仅结构1按层对应。结构2沿时间展开，结构3按比较展开。",
+                    "用人物行动和事件过程检验解释，遇到反例可以改变原判断。"]
+    ana["qualitative_internal_steps"][-1] = "说明对照后哪些理解得以保留、深化或需要调整，引出尚待解释的问题。"
+    return lib
+
+
+def qualitative_instruction(target_words: int) -> str:
+    return f"""围绕 clean_brief.research_question 生成社会学论文细纲。研究问题、事实和来源保持不变。
+先读文献与经验，再定框架和章节。比较不同解释时保留既有研究中最有说服力的版本，不把作者未讨论的关系当成作者否定的关系。design_summary 中的设计事实沿用，分析维度与 provisional_explanations 仅供比较，可合并、调整或放弃。
+从最接近的研究出发，准确说明已有解释在什么条件下成立。用另一组研究的发现重新审视这一解释：它补充了哪个条件、改变了哪一步推断，还是提出了不同解释？据此指出尚待解释的具体关系。摘要只支持其明确陈述的内容，区分原文判断与本文推论。
+把可能的解释放回同一批材料比较，留意哪段经历会使判断不同。优先选择既能解释关键事实又能推进原有认识的主线。换地区、换对象或并列几种理论本身不构成贡献。若已有解释已经适用，就说明材料澄清了什么过程或边界，无需虚构冲突或创新。
+在 selections.literature.reason 标明关键文献的作者和年份，概括最接近的解释及共同评述，在 selections.framework.reason 说明本文如何接续该疑问及为何选择这一解释。把这层联系落实到综述末段和框架首段的段落任务。core_argument 是待展开的中心判断，core_concept 可沿用既有概念，framework_layers 用 layer 和 derivation 记录至少两个相关的分析问题及推导。引言提出疑问，框架推导关系，把个案结局和实质发现留给经验分析。
+再选 structure_library 的选项，含 framework.qualitative_logic、framework.derivation_mode 和 analysis.structure。按既有比例分配约 {target_words} 字，综述与框架合计24%–34%。综述分2–3节。方法交代取材与分析。经验章先讲清行动和互动，再用比较推进或修正解释。结论回到共同评述。
+只输出合法 JSON，包含 title, route, target_words, core_concept, framework_layers, core_argument, selections, chapters。"""
 
 
 def build_outline_request(work_dir: str | Path, *, target_words: int = 14000) -> dict:
     """Build a clean, concise outline generation request driven by structure_library v3 (b.3)."""
     work = Path(work_dir).resolve()
     brief = load_json(work / "clean_brief.json")
-    lib = load_structure_library()
     route = brief["route"]
+    lib = load_structure_library(route)
 
     compact_brief = dict(brief)
     compact_brief["raw_case_texts"] = [
@@ -35,21 +71,25 @@ def build_outline_request(work_dir: str | Path, *, target_words: int = 14000) ->
         for row in brief.get("raw_case_texts", [])
     ]
 
-    instruction = (
-        "你是社会学论文写作者。请严格依据给定的 structure_library（结构库 b.3）和 clean_brief（已定研究问题、研究思路、文献与经验材料），"
-        "先为每个模块从结构库中选定最贴合本课题的具体选项，再输出完整、逻辑递进的论文细纲（JSON）。\n"
-        "要求：\n"
-        "1. 严格服从已定研究问题，不擅自改题；按结构库给定板块占比分配各章目标字数，确保文献综述与分析框架合计占全篇约 24%–34%。\n"
-        "2. 文献综述必须拆分为 2–3 个独立小节（每组一个核心议题，每节安排 3–5 段，在每组内部展开同意、反对、继承、并列等文献关系），不得压进单个小节。\n"
-        "3. 若为定性研究，必须填写 core_concept（核心概念）、selections.framework.derivation_mode（概念推演方式 1/2/3）与 framework_layers（从核心概念一步步推演出的各分析层次列表）；"
-        "分析框架只做一次清晰概念界定并交代推演过程，禁止凭空宣布“拆为三层”，禁止写成定量式的“命题1、命题2、命题3”编号清单。\n"
-        "4. 框架推演出几层，后文经验分析就严格拆成对应的几个独立章节（或同一分析章下的对应几个平行大节），做到一层对一点。\n"
-        "5. 定性经验分析的每一个点内部必须按四步递进推演安排段落：先把核心事情经过说清楚 -> 从事实过程推出第一层机制 -> 带入对照事件逐层推出条件分化与边界 -> 收束本层并过渡到下一点；"
-        "禁止在一个分析节里用“第一条路径/第二条路径”“第一种回应/第二种回应”“首先/其次/最后”这种先贴标签再塞案例的平铺罗列。\n"
-        "6. 方法部分只写对象选择、资料收集、适用性与编码方式，禁止单设“研究边界/资料边界”小节，禁止写“覆盖有限、本文严格立足于……”之类的防御性免责话术；章节与小节标题须凝练学术，避免口语问句或“从核心概念推演三个分析层次”之类说明书式标题；不要使用比喻或拟人。\n"
-        f"7. 目标全文字数约 {target_words} 字。\n"
-        "只输出一个合法 JSON 对象，包含 title, route, target_words, core_concept, framework_layers, core_argument, selections, chapters。"
-    )
+    if route == "qualitative":
+        compact_brief["provisional_explanations"] = compact_brief.pop("propositions_or_hypotheses", [])
+        instruction = qualitative_instruction(target_words)
+    else:
+        instruction = (
+            "你是社会学论文写作者。请严格依据给定的 structure_library（结构库 b.3）和 clean_brief（已定研究问题、研究思路、文献与经验材料），"
+            "先为每个模块从结构库中选定最贴合本课题的具体选项，再输出完整、逻辑递进的论文细纲（JSON）。\n"
+            "要求：\n"
+            "1. 严格服从已定研究问题，不擅自改题；按结构库给定板块占比分配各章目标字数，确保文献综述与分析框架合计占全篇约 24%–34%。\n"
+            "2. 文献综述必须拆分为 2–3 个独立小节（每组一个核心议题，每节安排 3–5 段，在每组内部展开同意、反对、继承、并列等文献关系），不得压进单个小节。\n"
+            "3. 若为定性研究，必须填写 core_concept（核心概念）、selections.framework.derivation_mode（概念推演方式 1/2/3）与 framework_layers（从核心概念一步步推演出的各分析层次列表）；"
+            "分析框架只做一次清晰概念界定并交代推演过程，禁止凭空宣布“拆为三层”，禁止写成定量式的“命题1、命题2、命题3”编号清单。\n"
+            "4. 框架推演出几层，后文经验分析就严格拆成对应的几个独立章节（或同一分析章下的对应几个平行大节），做到一层对一点。\n"
+            "5. 定性经验分析的每一个点内部必须按四步递进推演安排段落：先把核心事情经过说清楚 -> 从事实过程推出第一层机制 -> 带入对照事件逐层推出条件分化与边界 -> 收束本层并过渡到下一点；"
+            "禁止在一个分析节里用“第一条路径/第二条路径”“第一种回应/第二种回应”“首先/其次/最后”这种先贴标签再塞案例的平铺罗列。\n"
+            "6. 方法部分只写对象选择、资料收集、适用性与编码方式，禁止单设“研究边界/资料边界”小节，禁止写“覆盖有限、本文严格立足于……”之类的防御性免责话术；章节与小节标题须凝练学术，避免口语问句或“从核心概念推演三个分析层次”之类说明书式标题；不要使用比喻或拟人。\n"
+            f"7. 目标全文字数约 {target_words} 字。\n"
+            "只输出一个合法 JSON 对象，包含 title, route, target_words, core_concept, framework_layers, core_argument, selections, chapters。"
+        )
     request = {
         "stage": "writing_b3_outline",
         "route": route,
@@ -74,8 +114,8 @@ def _chapter_modules(ch: dict) -> set[str]:
 def validate_outline(outline: dict, route: str | None = None) -> list[str]:
     """Deterministically validate structure_library v3 selections, concept derivation, 1-to-1 mapping, and ratios."""
     errors: list[str] = []
-    lib = load_structure_library()["modules"]
     actual_route = route or outline.get("route") or "qualitative"
+    lib = load_structure_library(actual_route)["modules"]
     if actual_route not in {"qualitative", "quantitative"}:
         errors.append(f"不支持的研究路线: {actual_route}")
 
@@ -123,7 +163,7 @@ def validate_outline(outline: dict, route: str | None = None) -> list[str]:
         if str(fw.get("qualitative_logic")) not in lib["framework"]["qualitative_logic_options"]:
             errors.append("定性研究逻辑未选定合法模式（1/2/3）")
         if str(fw.get("derivation_mode")) not in lib["framework"]["qualitative_derivation_options"]:
-            errors.append("定性分析框架未选定合法的概念推演方式 derivation_mode（1/2/3）")
+            errors.append("定性分析框架未选定合法的概念推演方式 derivation_mode（1/2/3/4）")
 
     # Module 5: analysis
     ana = sel.get("analysis", {})
@@ -132,7 +172,7 @@ def validate_outline(outline: dict, route: str | None = None) -> list[str]:
             errors.append("定量分析结构未选定合法类型（1/2/3）")
     else:
         if str(ana.get("structure")) not in lib["analysis"]["qualitative_structure_options"]:
-            errors.append("定性分析章节组织未选定合法方式（1/2）")
+            errors.append("定性分析章节组织未选定合法方式（1/2/3）")
 
     # Module 6: conclusion
     conc = sel.get("conclusion", {})
@@ -240,7 +280,7 @@ def validate_outline(outline: dict, route: str | None = None) -> list[str]:
 
 def render_outline_markdown(outline: dict) -> str:
     """Render validated outline JSON to human-readable Markdown."""
-    lib = load_structure_library()["modules"]
+    lib = load_structure_library(outline.get("route", "qualitative"))["modules"]
     sel = outline.get("selections", {})
     total_w = sum(ch.get("target_words", 0) for ch in outline.get("chapters", []) if isinstance(ch.get("target_words"), (int, float)))
     lines = [
@@ -255,7 +295,8 @@ def render_outline_markdown(outline: dict) -> str:
 
     fw_layers = outline.get("framework_layers")
     if isinstance(fw_layers, list) and fw_layers:
-        lines.extend(["", "## 核心概念推演出的分析层次（与经验分析一一对应）", ""])
+        heading = "分析问题与推导依据" if outline.get("route") == "qualitative" else "核心概念推演出的分析层次（与经验分析一一对应）"
+        lines.extend(["", f"## {heading}", ""])
         for i, item in enumerate(fw_layers, 1):
             if isinstance(item, dict):
                 lines.append(f"{i}. **{item.get('layer', '')}**：{item.get('derivation', '')}")

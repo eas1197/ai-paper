@@ -197,6 +197,11 @@ def ingest_candidate_run(source_dir: str | Path, work_dir: str | Path, *, analys
                 "summary": row.get("abstract_summary") or row.get("abstract_excerpt") or "",
                 "relevance": row.get("relevance") or "",
             })
+            if route == "qualitative":
+                # Preserve supplied evidence, without projecting our relevance notes onto the source.
+                for key in ("reading_mode", "abstract_excerpt", "abstract_locator"):
+                    if row.get(key) and row[key] != literature_clean[-1]["summary"]:
+                        literature_clean[-1][key] = row[key]
             literature_ledger.append({
                 "source_id": aid,
                 "kind": "literature",

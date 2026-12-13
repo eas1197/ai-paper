@@ -51,16 +51,31 @@ def evidence(path):
     return trace
 
 
+def _same_publisher_doi(url):
+    if not url:
+        return None
+    address = urlsplit(url)
+    match = re.fullmatch(r"/doi/(?:(?:abs|full|pdf)/)?(10\.\d{4,9}/\S+)", address.path)
+    return (address.hostname, match[1].casefold()) if match else None
+
+
 def proof(url, event_id, trace):
     canonical = web_url(url)
+    doi_key = _same_publisher_doi(canonical)
     for event in trace:
         if not canonical or event["id"] != event_id:
             continue
-        if any(web_url(result.get("url")) == canonical for result in event.get("results", [])):
+        if any(
+            web_url(result.get("url")) == canonical
+            or (doi_key and _same_publisher_doi(web_url(result.get("url"))) == doi_key)
+            for result in event.get("results", [])
+        ):
             return True
         action = event.get("action")
         if isinstance(action, dict) and action.get("type") in ("open_page", "find_in_page"):
-            return web_url(action.get("url")) == canonical and bool(event.get("results"))
+            act_url = web_url(action.get("url"))
+            if (act_url == canonical or (doi_key and _same_publisher_doi(act_url) == doi_key)) and bool(event.get("results")):
+                return True
     return False
 
 
@@ -332,7 +347,7 @@ def collect(config, work, template, schema, *, resume=False, pilot=None, budget_
     work.mkdir(parents=True, exist_ok=True)
     phase = config.get("topic_search_phase")
     if phase == "initial":
-        targets = (3, 5) if config.get("run_mode") == "dev" else (5,)
+        targets = (3, 5) if config.get("run_mode") == "dev" or config.get("funnel_literature") == "3+30" else (5,)
     elif phase == "supplemental":
         if config.get("run_mode") == "dev":
             targets = (5,)
@@ -377,7 +392,7 @@ def collect(config, work, template, schema, *, resume=False, pilot=None, budget_
         prior_code = "1414f772c0e91b0e3f5d40c9d23f1017821be1961e1dab3ed3307fad396a2a32"
         if resume and state["config_sha256"] in {
                 digest([engine, config, sha(template), sha(schema), code])
-                for code in ("946a40bd5ca6f279a998ae31f0d729ebb2b195bbefe775e743cacdf675b8af24", prior_code, "cd7875dcef59c9b76bfc1c0d246c6540a744203d5d4c10b2001524e75f49e076")}:
+                for code in ("946a40bd5ca6f279a998ae31f0d729ebb2b195bbefe775e743cacdf675b8af24", prior_code, "cd7875dcef59c9b76bfc1c0d246c6540a744203d5d4c10b2001524e75f49e076", "8c95fd3faaf6c2de904e11dfdd80878d0f61139d94fe0697aa2758f11ee2a3ee", "58d7e798de99a5a62a2720805d37f14867a34b8da7db3d875c888e19ef4e2107")}:
             state["previous_config_sha256"] = state["config_sha256"]
             state["config_sha256"] = identity
         if state["config_sha256"] != identity and screening_upgrade is not None:
@@ -497,6 +512,8 @@ def collect(config, work, template, schema, *, resume=False, pilot=None, budget_
                            "在相关性理由说明该解释能否回应反诘、能够迁移的条件和解释不到的部分。"
                            "在检索备注记下每层实际查询及结果。"
                            "尽早打开少量优先候选的摘要，再扩大候选名单。"
+                           "优先打开免登录摘要页（中文七刊允许打开期刊官网公开 PDF 首页核对摘要），避免打开英文长全文页（如 /doi/full/）或重复打开同一链接；"
+                           "必须在预算内实际打开目标篇数对应的摘要页完成核验，不要只停留在搜索结果。abstract_excerpt 严格控制在 8–80 字符内（英文短语切勿超过 85 字符），核验达标即止。"
                            "出版商页面跳转到摘要镜像时，保留本次确实打开且返回该摘要的出版商入口作为摘要网址，"
                            "说明跳转和最终卷期；若入口没有返回可核实摘要，标为未核实。不要提交仅在答复中出现的镜像网址。"
                            "检索词和打开动作均记成本，分别报告发现、核实题录和获得摘要的数量。")
@@ -554,9 +571,10 @@ def collect(config, work, template, schema, *, resume=False, pilot=None, budget_
                 entry["new_papers"] = len(current) - initial_count - effective_count
                 if len(trace) > action_limit:
                     entry.update(budget_exceeded=True, pause_reason="web_budget_exceeded")
-                elif (len(state["batches"]) >= 2 and entry["new_papers"] <= 0
-                      and state["batches"][-2].get("new_papers") == 0):
-                    entry["pause_reason"] = "search_strategy_review_required"
+                else:
+                    same_track = [b for b in state["batches"][:-1] if b.get("track") == track and b.get("status") == "completed"]
+                    if same_track and entry["new_papers"] <= 0 and same_track[-1].get("new_papers") == 0:
+                        entry["pause_reason"] = "search_strategy_review_required"
             write(checkpoint, state)
             if entry.get("pause_reason"):
                 break

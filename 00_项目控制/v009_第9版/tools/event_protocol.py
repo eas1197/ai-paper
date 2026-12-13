@@ -29,13 +29,19 @@ FIRSTHAND_OBSERVATION = EVERYDAY_ACCOUNTS + (
 )
 
 
+def traceable_source(url):
+    parsed = urlsplit(url)
+    return ((parsed.scheme == "https" and parsed.hostname)
+            or (parsed.scheme == "field-source" and parsed.netloc == "local"
+                and bool(parsed.path.strip("/"))))
+
+
 def firsthand_events(reality, comparison, source_urls):
     """Link independently described events to the original firsthand accounts."""
     sources = set()
     for source in reality["sources"]:
         url = source["url"]
-        parsed = urlsplit(url)
-        if (source["kind"] == "firsthand_account" and parsed.scheme == "https" and parsed.hostname
+        if (source["kind"] == "firsthand_account" and traceable_source(url)
                 and all(isinstance(source.get(key), str) and source[key].strip()
                         for key in ("locator", "context", "action", "result"))):
             sources.add(url)
@@ -85,8 +91,8 @@ def compare_events(packet):
         for fact in event["facts"]:
             if not fact.get("statement") or not fact.get("use") or type(fact.get("key")) is not bool:
                 raise ValueError("Explain what the source says and what it can support")
-            if fact["source_id"] not in sources or urlsplit(sources[fact["source_id"]]).scheme != "https":
-                raise ValueError("Use a traceable HTTPS source")
+            if fact["source_id"] not in sources or not traceable_source(sources[fact["source_id"]]):
+                raise ValueError("Use a traceable source")
             if fact["status"] not in {"corroborated", "single_account", "unverified", "contradicted", "inference"}:
                 raise ValueError("Classify credibility at fact level")
             if fact["status"] == "corroborated":

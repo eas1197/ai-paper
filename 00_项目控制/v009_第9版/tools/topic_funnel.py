@@ -120,10 +120,11 @@ def invoke_stage(folder, instruction, payload, *, web_allowed=False):
     data = json.dumps(request, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     with meter(folder, purpose=folder.name, model=None, payload=data):
         with log.open("wb") as events, (folder / "stderr.log").open("wb") as errors:
-            subprocess.run([cli_executable(), "exec", "--ephemeral", "--skip-git-repo-check",
-                            "--sandbox", "read-only", "-c", config, "-c", "project_doc_max_bytes=0",
-                            "--json", "-o", str(result), "-"], input=data, stdout=events,
-                           stderr=errors, env=cli_environment(), check=True, timeout=900)
+            subprocess.run([cli_executable(), "exec", "--ignore-user-config", "--ephemeral",
+                            "--skip-git-repo-check", "--sandbox", "read-only", "-c", config,
+                            "-c", "project_doc_max_bytes=0", "--json", "-o", str(result), "-"],
+                           input=data, stdout=events, stderr=errors, env=cli_environment(),
+                           check=True, timeout=900)
     actor, trace = completed_actor(log, web_allowed=web_allowed)
     return topic.load(result), actor, trace
 
@@ -138,16 +139,25 @@ def page_identity(url):
     return hostname + path
 
 
-def read_materials(report, trace):
+def open_receipts(trace, *, key=page_identity):
     opened = {}
     for event in trace:
-        action = event.get("action", {}).get("type")
+        action = event.get("action", {})
         for row in event.get("results", []):
             viewed = re.fullmatch(r"turn[0-9]+view[0-9]+", row.get("ref_id", ""))
             rendered = re.match(r"Total lines: [1-9][0-9]*", row.get("snippet") or "")
+            direct = (not row.get("ref_id") and action.get("type") in {"open_page", "find_in_page"}
+                      and action.get("url") and key(action["url"]) == key(row.get("url")))
             if (row.get("url") and row.get("title") not in {"Internal Error", "Error"}
-                    and (action in {"open_page", "find_in_page"} or viewed and rendered)):
-                opened[page_identity(row["url"])] = event["id"]
+                    and (direct or viewed and rendered)):
+                identity = key(row["url"])
+                if identity:
+                    opened[identity] = event["id"]
+    return opened
+
+
+def read_materials(report, trace):
+    opened = open_receipts(trace)
     required = ("id", "event_key", "domain", "url", "locator", "context", "action", "result",
                 "social_tension", "limits")
     accepted = []
@@ -219,8 +229,10 @@ def resolve_event_references(packet, materials):
                 fact["key"] = True
 
 
-def candidate_packets(report, materials, actor):
+def candidate_packets(report, materials, actor, *, local=False):
     candidates = {}
+    if local and len(report["candidates"]) != 2:
+        raise ValueError("Local research requires exactly two candidates")
     cores = set()
     for row in report["candidates"]:
         key, packet = row["id"], deepcopy(row["packet"])
@@ -241,8 +253,19 @@ def candidate_packets(report, materials, actor):
                 raise ValueError("Do not split one material into multiple candidate events")
             assigned_materials.add(material_id)
             url = materials[material_id]["url"]
-            if not all(event_packet["sources"][fact["source_id"]] == url for fact in event["facts"]):
+            allowed = ({source["url"] for source in packet["reality"]["sources"]}
+                       if local else {url})
+            if url not in allowed:
+                raise ValueError("Candidate event requires its primary source")
+            if not all(event_packet["sources"][fact["source_id"]] in allowed for fact in event["facts"]):
                 raise ValueError("Candidate event must match the read material")
+        if local:
+            screening = exchange["candidate_screening"]
+            selected = next(row for row in screening["candidates"]
+                            if row["question"] == screening["selected_question"])
+            # The field observations are already declared as evidence for this question.
+            selected["event_ids"] = list(dict.fromkeys(
+                selected["event_ids"] + exchange["field_selection"]["observation_event_ids"]))
         comparison = topic.compare_events(event_packet)
         events = topic.firsthand_events(packet["reality"], comparison, event_packet["sources"])
         if not topic.screen_candidate_questions(exchange, events):
@@ -259,7 +282,7 @@ def candidate_packets(report, materials, actor):
             raise ValueError("Compare distinct core questions")
         cores.add(core)
         candidates[key] = packet
-    if len(candidates) < MIN_CANDIDATES:
+    if not local and len(candidates) < MIN_CANDIDATES:
         raise ValueError("Review requires at least ten distinct eligible candidates")
     return candidates
 
@@ -542,9 +565,16 @@ def run_funnel(work, *, seed=None):
 
 
 def main(args):
+    from topic_selection import PROFILE, run_web
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run_id")
     parser.add_argument("--seed", type=Path, help="Import native observation response and raw call log")
+    parser.add_argument("--case-source", choices=("web", "local"))
+    parser.add_argument("--discipline", help="Research discipline (default: 社会学)")
+    parser.add_argument("--material", action="append", type=Path, default=[],
+                        help="Original file or dedicated directory of original materials")
+    parser.add_argument("--material-index", type=Path)
+    parser.add_argument("--theme")
     options = parser.parse_args(args)
     run_id = options.run_id
     if not (run_id.isascii() and run_id.isalnum() and 1 <= len(run_id) <= 32):
@@ -552,7 +582,56 @@ def main(args):
     work = topic.VERSION / "runs_funnel" / run_id
     work.mkdir(parents=True, exist_ok=True)
     with topic.job_lock(work):
-        result = run_funnel(work, seed=options.seed)
+        manifest_path = work / "run_manifest.json"
+        historical = not manifest_path.exists() and any((work / name).exists() for name in (
+            "funnel_profile.json", "round_01", "local_sources.json"))
+        if historical:
+            if any((options.case_source, options.discipline, options.seed, options.material,
+                    options.material_index, options.theme)):
+                parser.error("Historical run: use its run ID alone, or use a fresh run ID.")
+            if (work / "status.json").exists():
+                result = topic.load(work / "status.json")
+            elif (work / "winner.json").exists():
+                result = topic.load(work / "winner.json")
+            else:
+                result = {"status": "historical_checkpoint", "run_id": run_id}
+            print(json.dumps(result, ensure_ascii=True, indent=2))
+            return
+        saved = topic.load(manifest_path) if manifest_path.exists() else None
+        if saved and saved.get("profile") != PROFILE:
+            if any((options.case_source, options.discipline, options.seed, options.material,
+                    options.material_index, options.theme)):
+                parser.error("Historical selection run: use its run ID alone, or use a fresh run ID.")
+            result = topic.load(work / "status.json") if (work / "status.json").exists() else saved
+            print(json.dumps(result, ensure_ascii=True, indent=2))
+            return
+        source = options.case_source or (saved["case_source"] if saved else "web")
+        discipline = (options.discipline if options.discipline is not None
+                      else saved["discipline"] if saved else "社会学").strip()
+        if not discipline or any(ord(c) < 32 for c in discipline) or len(discipline) > 80:
+            parser.error("Use a nonempty discipline name.")
+        config = {"profile": PROFILE, "run_id": run_id, "case_source": source,
+                  "discipline": discipline, "candidate_count": 2 if source == "local" else 3,
+                  "initial_per_candidate": 3, "initial_tracks": {"zh": 2, "en": 1},
+                  "formal_literature": topic.FUNNEL_LITERATURE,
+                  "theme": options.theme if options.theme is not None else saved["theme"] if saved else None}
+        if saved and saved != config:
+            parser.error("Run configuration changed. Use a fresh run ID.")
+        if source == "local":
+            if options.seed or options.case_source == "web" or (work / "funnel_profile.json").exists():
+                parser.error("A run cannot mix local and web case sources.")
+            from local_case_source import register, run_selection
+            materials = register(work, options.material, options.material_index,
+                                 options.theme if (work / "local_sources.json").exists() else config["theme"])
+            if not saved:
+                topic.write(manifest_path, config)
+            result = run_selection(work, materials, config)
+        else:
+            if options.material or options.material_index or options.theme:
+                parser.error("Use --case-source local to specify field material.")
+            if not saved:
+                topic.write(manifest_path, config)
+            result = run_web(work, config, seed=options.seed)
         topic.write(work / "status.json", result)
     print(json.dumps(result, ensure_ascii=True, indent=2))
 
