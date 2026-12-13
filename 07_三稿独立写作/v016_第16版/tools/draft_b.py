@@ -63,6 +63,15 @@ def load_language_library() -> dict:
     return load_json(LANGUAGE_LIB)
 
 
+def _without_editorial_notes(value):
+    if isinstance(value, dict):
+        return {key: _without_editorial_notes(item) for key, item in value.items()
+                if key != "editorial_notes"}
+    if isinstance(value, list):
+        return [_without_editorial_notes(item) for item in value]
+    return value
+
+
 def build_draft_request(work_dir: str | Path) -> dict:
     """Build a clean, concise full-manuscript drafting request from outline + language_library (b.3)."""
     work = Path(work_dir).resolve()
@@ -70,10 +79,15 @@ def build_draft_request(work_dir: str | Path) -> dict:
     outline = load_json(work / "outline.json")
     lang = load_language_library()
 
-    if brief["route"] == "qualitative":
+    qualitative = brief["route"] == "qualitative"
+    if not qualitative:
+        lang["rules"].pop("qualitative_outline_to_prose", None)
+    if qualitative:
+        outline = _without_editorial_notes(outline)
         # Keep the research record intact. Only the selected outline guides the prose.
         brief = {k: v for k, v in brief.items() if k != "propositions_or_hypotheses"}
         analysis_guidance = (
+            "先从各节 composition_note 理解问题怎样沿着事实与发现展开，再读 argument_units 的 purpose、development 和 sources。旧 paragraphs 与 task 仍按原材料理解。一个单元可以跨多个自然段，作者可拆分、合并或调整叙述顺序。连续交代背景、经历或文献后可以集中分析。自然段须与上下文有实质联系，无须每段独立得出结论。不要复述写作指令或用过渡语替代推理，可结合材料深化解释。\n"
             "5. 按细纲分节与篇幅写作。沿 selections.literature.reason 和 framework.reason 的实质关系展开，"
             "综述末段说清已有解释共同留下的疑问，框架开头直接回应，区分文献原意与本文推论。"
             "不复述选项、字段或论证计划。设计摘要只提供研究背景与方法，解释以细纲和材料为准。\n"
@@ -82,19 +96,29 @@ def build_draft_request(work_dir: str | Path) -> dict:
         )
     else:
         analysis_guidance = (
-            "5. 严格遵守细纲的分节与篇幅分布：文献综述按 2–3 个分组小节展开组内逻辑关系；定性分析框架只做一次清晰核心概念界定，并从概念本身一步步推演出各分析层次（禁止写成“命题1、命题2”清单，也禁止凭空宣布拆为三层）。\n"
-            "6. 经验分析与框架层次一一对应；每一个分析点内部必须按四步推演推进（先把核心事情经过说清楚 -> 推出第一层机制 -> 带入对照案例逐层推出条件分化 -> 收束过渡），"
+            "5. 严格遵守细纲的分节与篇幅分布：文献综述按 2–3 个分组小节展开组内逻辑关系；"
+            "按细纲推导研究假设，保留原有假设及检验设计。\n"
+            "6. 依照既定实证策略，用实际估计结果、组间差异或检验结果说明各假设得到何种支持，"
+            "区分理论预期与实证发现，不把检验目标写成结果。"
+            "以下案例写法仅适用于细纲另列的定性分析，不套用于定量论证："
+            "定性分析框架只做一次清晰核心概念界定，并从概念本身一步步推演出各分析层次（禁止写成“命题1、命题2”清单，也禁止凭空宣布拆为三层）。"
+            "经验分析与框架层次一一对应；每一个分析点内部必须按四步推演推进（先把核心事情经过说清楚 -> 推出第一层机制 -> 带入对照案例逐层推出条件分化 -> 收束过渡），"
             "禁止在一个分析节里连续用“第一条路径是/第二条路径是”“第一种回应是/第二种回应是”“首先/其次/最后”平铺罗列案例。\n"
         )
     instruction = (
         "请严格按照 outline（已审定细纲 b.3）、clean_brief（已冻结的文献与一手案例材料）和 language_library（语言库 v2）撰写完整学术论文。\n"
+        "依照语言库 rules.outline_to_prose 落实完整细纲。task、goal、transition、reason 等字段中，"
+        "同一句可能同时包含学术内容和写作动作。保留核心问题、论证关系与各段承担的具体内容，"
+        "对照原材料准确写出事实、原话、引证、数字和方法。写作动作只执行，不写进标题、提要或正文，"
+        "不可整段舍弃，也不可换词复述任务。用文献解释之间的关系、人物行动、事实差异或实证结果完成比较和衔接。\n"
         "格式与论证要求：\n"
         "1. 第一行使用 `# 论文标题`。\n"
         "2. 第二部分使用 `## 内容提要`，撰写 300—450 字提要，概括研究问题、方法与案例、核心发现及理论意义，提要内不加括号引注。\n"
         "3. 紧随其后一行写 `**关键词**：词1；词2；词3；词4`。\n"
         "4. 正文一级标题使用 `## 一、...`，二级标题使用 `### （一）...`，三级标题使用 `#### 1. ...`。\n"
     ) + analysis_guidance + (
-        "7. 方法部分只讲对象选择、资料收集、适用性与编码方式，不设“研究边界”小节，不提前写免责声明；研究局限只在结论最后一段简短中性交代。\n"
+        "7. 方法部分按原研究设计写作。定性只讲对象选择、资料收集、适用性与编码方式，定量保留数据来源、样本筛选、变量测量、实证策略与模型设定。"
+        "不设“研究边界”小节，不提前写免责声明；研究局限只在结论最后一段简短中性交代。\n"
         "8. 文中引用文献或材料时，用括号括注对应 marker（如`（陈鹏，2016）`），多条用中文分号分隔；同时提供结构化 references 数组。\n"
         "9. 严格遵守语言库：保持适度学术书面语（既不过于口语直白，也不堆砌晦涩抽象词）、言辞平和、零比喻拟人、零硬审计与软免责套话、零作者/研究载体开头；章节与小节标题凝练概括核心概念或机制，框架推演与经验递进自然融入实质论证，禁止直白写出“第一层逻辑从概念前半段推演而来”“由此完成第几层推演”等暴露写作结构的元话语。\n"
         "输出 JSON 对象：包含 manuscript（完整 Markdown 正文，末尾不重复写参考文献清单）和 references（数组）。"

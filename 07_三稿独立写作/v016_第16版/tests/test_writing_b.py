@@ -154,6 +154,40 @@ def _sample_outline_v3() -> dict:
 
 
 class WritingB3PipelineTest(unittest.TestCase):
+    def test_argument_and_mixed_tasks_survive_serialized_requests(self):
+        for route in ("qualitative", "quantitative"):
+            with self.subTest(route=route), tempfile.TemporaryDirectory() as tmp:
+                work = Path(tmp)
+                brief = {"route": route, "research_question": "谁承担照护？",
+                         "propositions_or_hypotheses": ["H1"] if route == "quantitative" else [],
+                         "literature": [{"abstract_locator": "第17页", "abstract_excerpt": "跨户照护"}]}
+                outline = _sample_outline_v3()
+                outline["route"] = route
+                chapter = outline["chapters"][3]
+                chapter["transition"] = "从责任的提出转向实际分工"
+                if route == "quantitative":
+                    brief["quantitative_results"] = [{"model": "M2", "coef": -0.17}]
+                    task, ref = "比较 M2 的估计值 -0.17 与 H1 的方向", "表2第3列"
+                else:
+                    task, ref = "用“我去了两次”引出陪诊次数与长期分工的差异", "访谈甲第8段"
+                chapter["sections"][0]["paragraphs"] = [{"task": task, "sources": [ref]}]
+                for name, data in (("clean_brief", brief), ("outline", outline)):
+                    (work / (name + ".json")).write_text(json.dumps(data), encoding="utf8")
+                build_outline_request(work)
+                build_draft_request(work)
+                plan = load_json(work / "outline_request.json")
+                draft = load_json(work / "draft_request.json")
+                for key in ("core_argument", "transition", "并列", "递进"):
+                    self.assertIn(key, plan["instruction"])
+                self.assertEqual(draft["outline"], outline)
+                self.assertEqual(draft["clean_brief"]["literature"], brief["literature"])
+                self.assertTrue(draft["language_library"]["rules"]["outline_to_prose"])
+                self.assertIn("outline_to_prose", draft["instruction"])
+                if route == "quantitative":
+                    for req in (plan, draft):
+                        self.assertEqual(req["clean_brief"]["quantitative_results"], brief["quantitative_results"])
+                self.assertEqual(load_json(work / "clean_brief.json"), brief)
+
     def test_qualitative_reasoning_survives_handoff(self):
         with tempfile.TemporaryDirectory() as tmp:
             src = _make_fake_upstream(Path(tmp))
@@ -185,6 +219,68 @@ class WritingB3PipelineTest(unittest.TestCase):
             self.assertNotIn("propositions_or_hypotheses", draft["clean_brief"])
             self.assertEqual(load_json(work / "clean_brief.json"), frozen)
             self.assertIn("跨研究推导", (work / "细纲.md").read_text(encoding="utf8"))
+
+    def test_section_composition_and_legacy_can_share_a_plan(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp) / "writing"
+            ingest_candidate_run(_make_fake_upstream(Path(tmp)), work)
+            req = build_outline_request(work)
+            self.assertIn("composition_note", req["instruction"])
+            self.assertIn("argument_units", req["instruction"])
+            plan = _sample_outline_v3()
+            sec = plan["chapters"][1]["sections"][0]
+            sec.pop("paragraphs")
+            sec.update(composition_note="先让两个家庭把各自的经历讲完，放在一起再讨论。",
+                       argument_units=[dict(purpose="解释求助对象的改变",
+                                            development="起初姐姐接送，后来弟弟换班。两人对旧事有不同理解。",
+                                            sources=["甲访谈第6行", "乙访谈第9行"],
+                                            editorial_notes="编辑私注")])
+            self.assertEqual(save_outline(work, plan)["errors"], [])
+            text = (work / "细纲.md").read_text("utf8")
+            draft = build_draft_request(work)
+            view = draft["outline"]["chapters"][1]["sections"][0]
+            for value in (sec["composition_note"], sec["argument_units"][0]["development"],
+                          "甲访谈第6行", "乙访谈第9行"):
+                self.assertIn(value, text)
+                self.assertIn(value, str(view))
+            self.assertNotIn("编辑私注", str(view))
+            self.assertNotIn("paragraphs", view)
+            self.assertIn("梳理协商转向与推进", str(draft))
+            self.assertEqual(load_json(work / "outline.json"), plan)
+
+    def test_section_reasoning_is_preserved_ahead_of_evidence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp) / "writing"
+            ingest_candidate_run(_make_fake_upstream(Path(tmp)), work)
+            plan = _sample_outline_v3()
+            note = "几次都是同一人到场。\n等她第一次不能来，再看亲属怎样理解之前的帮忙。"
+            units = [dict(purpose="还原分工", development="父母首次请女儿陪诊", sources=["记录一"]),
+                     dict(purpose="比较家人回应", development="女儿换班后无法到场", sources=["记录二"])]
+            for chapter in plan["chapters"]:
+                for section in chapter["sections"]:
+                    section.pop("paragraphs", None)
+                    section.update(composition_note=note, argument_units=units)
+            self.assertEqual(save_outline(work, plan)["errors"], [])
+            draft = build_draft_request(work)
+            for ch in draft["outline"]["chapters"]:
+                for sec in ch["sections"]:
+                    self.assertEqual(sec["composition_note"], note)
+                    self.assertEqual(sec["argument_units"], units)
+                    self.assertNotIn("argument_material", sec)
+            md = (work / "细纲.md").read_text("utf8")
+            self.assertLess(md.index(note), md.index("父母首次请女儿陪诊"))
+
+    def test_new_units_keep_source_and_method_checks(self):
+        plan = _sample_outline_v3()
+        method = plan["chapters"][2]["sections"][0]
+        method.pop("paragraphs")
+        unit = dict(purpose="解释选取依据", development="介绍访谈的开展过程", sources="访谈一")
+        method.update(composition_note="从照护发生的地点谈起", argument_units=[unit])
+        self.assertIn("sources", str(validate_outline(plan)))
+        unit["sources"] = ["访谈一"]
+        self.assertEqual(validate_outline(plan), [])
+        unit["development"] = "需要明确说明的是，资料覆盖有限。"
+        self.assertIn("防御性", str(validate_outline(plan)))
 
     def test_quantitative_hypotheses_are_preserved(self):
         with tempfile.TemporaryDirectory() as tmp:

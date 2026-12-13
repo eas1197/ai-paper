@@ -25,13 +25,14 @@ def load_structure_library(route=None) -> dict:
 
 def qualitative_structure(lib: dict) -> dict:
     """Adapt a freshly loaded library for qualitative writing only."""
-    lib["usage"] = "先从文献与经验之间提出解释，再选择适合展开论证的结构和篇幅。"
+    lib["usage"] = "先对照冻结研究问题、文献、研究思路和经验材料，确定核心论证，再选择模块选项、章节顺序和篇幅。节内根据具体问题和材料安排叙述、比较与解释。"
     modules = lib["modules"]
     lit = modules["literature"]
-    lit["goal"] = "让后一组研究回应前一组留下的问题，最后共同评述各组解释合起来仍待解释的关系。"
+    lit["goal"] = "围绕同一待解关系逐步形成判断，说明已有研究放在一起能解释什么、还有什么需要本文解释。"
+    lit["grouping_requirements"]["recommended_groups"] = "2–3个独立小节，每节围绕一个核心问题展开，段落安排取决于论证与材料。"
     lit["grouping_requirements"]["within_group_logic"] = [
         "围绕实质判断组织段落，交代适用条件。分歧、互补或延伸按文献实际关系展开。",
-        "说明另一组研究的发现怎样改变前一组判断。避免按组各报一个空白。"]
+        "几项研究可以共同支撑或修正同一个判断。需要引入另一项研究时，说清它补充的事实或它改变理解的理由。"]
     fw = modules["framework"]
     fw["goal"] = "从共同评述提出的疑问推导解释，说明它改变了已有解释的哪一步。"
     fw["forbidden"][1] = "分析层次需要明确的推导依据，不能仅凭材料分组确定。"
@@ -44,18 +45,44 @@ def qualitative_structure(lib: dict) -> dict:
     ana["qualitative_structure_options"]["3"] = "围绕同一关系作跨案或跨层次比较，允许数章共同回答一个问题。"
     ana["rules"] = ["仅结构1按层对应。结构2沿时间展开，结构3按比较展开。",
                     "用人物行动和事件过程检验解释，遇到反例可以改变原判断。"]
-    ana["qualitative_internal_steps"][-1] = "说明对照后哪些理解得以保留、深化或需要调整，引出尚待解释的问题。"
+    ana.pop("qualitative_internal_steps")
+    ana["qualitative_development_options"] = [
+        "需要完整经过才能理解人物行动或关键转折时，先叙述相关经历，等事实充分建立后再分析。",
+        "后续事实可以补足、限制或改变前面形成的理解。需要区分解释时，可并列呈现可比的经历，再说明比较所得。",
+    ]
     return lib
 
 
-def qualitative_instruction(target_words: int) -> str:
-    return f"""围绕 clean_brief.research_question 生成社会学论文细纲。研究问题、事实和来源保持不变。
-先读文献与经验，再定框架和章节。比较不同解释时保留既有研究中最有说服力的版本，不把作者未讨论的关系当成作者否定的关系。design_summary 中的设计事实沿用，分析维度与 provisional_explanations 仅供比较，可合并、调整或放弃。
-从最接近的研究出发，准确说明已有解释在什么条件下成立。用另一组研究的发现重新审视这一解释：它补充了哪个条件、改变了哪一步推断，还是提出了不同解释？据此指出尚待解释的具体关系。摘要只支持其明确陈述的内容，区分原文判断与本文推论。
-把可能的解释放回同一批材料比较，留意哪段经历会使判断不同。优先选择既能解释关键事实又能推进原有认识的主线。换地区、换对象或并列几种理论本身不构成贡献。若已有解释已经适用，就说明材料澄清了什么过程或边界，无需虚构冲突或创新。
-在 selections.literature.reason 标明关键文献的作者和年份，概括最接近的解释及共同评述，在 selections.framework.reason 说明本文如何接续该疑问及为何选择这一解释。把这层联系落实到综述末段和框架首段的段落任务。core_argument 是待展开的中心判断，core_concept 可沿用既有概念，framework_layers 用 layer 和 derivation 记录至少两个相关的分析问题及推导。引言提出疑问，框架推导关系，把个案结局和实质发现留给经验分析。
-再选 structure_library 的选项，含 framework.qualitative_logic、framework.derivation_mode 和 analysis.structure。按既有比例分配约 {target_words} 字，综述与框架合计24%–34%。综述分2–3节。方法交代取材与分析。经验章先讲清行动和互动，再用比较推进或修正解释。结论回到共同评述。
+ARGUMENT_PLAN = """围绕冻结的 clean_brief.research_question 生成社会学论文细纲。研究问题、事实和来源保持不变。
+在本次生成中先对照文献与经验材料，形成贯穿全文的一个核心论证。用 core_argument 具体回答原问题，说明在何种条件下哪种关系为何成立或仍待检验，区分已有认识、本文推断和证据所及。先想清回答它需要哪些判断、各自依据和彼此依赖，再选结构库选项、排章节和分配篇幅。
+综述归结出已有解释留下的具体疑问，理论推导直接回应它，方法说明怎样用材料区分可能的解释，经验分析据实保留、限定或修正解释，结论据此回答开篇同一问题，说明改变了对哪项已有研究的理解。
+章、节的 goal 写明各自为这个回答解决什么问题，作出哪项不可省的判断或提供什么依据。transition 交代实际的论证关系。递进时说明上一章形成了什么认识、仍不能解释什么、为什么需要下一章。并列比较时说明共同问题、比较对象与可比依据、各自独有的贡献，以及在哪里合起来才能作出什么判断。两种组织可混用，不把相邻或时间先后当作推导。"""
+
+QUANTITATIVE_ARGUMENT_PLAN = """围绕冻结的 clean_brief.research_question 生成社会学论文细纲。研究问题、事实和来源保持不变。
+在本次生成中先对照文献与经验材料，形成贯穿全文的一个核心论证。用 core_argument 具体回答原问题，说明在何种条件下哪种关系为何成立或仍待检验，区分已有认识、本文推断和证据所及。先想清回答它需要哪些判断、各自依据和彼此依赖，再选结构库选项、排章节和分配篇幅。
+综述归结出已有解释留下的具体疑问，理论推导直接回应它，方法说明怎样用材料区分可能的解释，经验分析据实保留、限定或修正解释，结论据此回答开篇同一问题，说明改变了对哪项已有研究的理解。
+章、节的 goal 写明各自为这个回答解决什么问题，作出哪项不可省的判断或提供什么依据。transition 交代实际的论证关系。递进时说明上一章形成了什么认识、仍不能解释什么、为什么需要下一章。并列比较时说明共同问题、比较对象与可比依据、各自独有的贡献，以及在哪里合起来才能作出什么判断。两种组织可混用，不把相邻或时间先后当作推导。
+paragraphs.task 写具体的学术任务，交代用哪项研究的何种发现、哪段行动与互动或哪个模型的结果，怎样比较、推断或限定本节判断。保留关键条件和事实细节，用同段 sources 字符串列表记录输入已有的文献与页段、材料文件与位置或表列及结果编号，不补造定位。任务和过渡供起草时理解论证，勿预写正文套句。"""
+
+PARAGRAPH_PLAN = """节内 paragraphs 是论证内容集合，与自然段数量无关。每项用 argument 记录实质判断或待解问题，evidence 记录文献发现、行动经过或模型结果，reasoning 记录推导和比较条件，sources 用字符串列表保留已有出处与定位。可用 question 和 relation 标明疑问与上下文关系。事实条件和不确定性随内容保留。只有给编辑的操作提醒才放入 editorial_notes，其他字段不写防错指令。不要预写正文。考察发现是否改变对原问题的理解，也可留意同一安排如何带来不同后果，不强求反常。"""
+
+QUALITATIVE_SECTION_PLAN = """先用 composition_note（字符串）把自己怎样想明白本节的问题，具体、充分地讲给写作者听。说清什么现象或已有判断值得追问，已知事实解释到了哪里，哪处还有疑问，后来哪些发现或经历使原来的理解得到补充、修正或分化。取掉人名、作者和篇名，仍应读得出疑问如何从事实或解释里长出来，后面的内容为什么在这里出现。按本节实际推理自由展开。事情的经过有助于理解行动时，可以连着写到转折处再分析。比较能辨明解释时，说清比较的依据。后来的发现使先前细节有了新含义时，可以回头解释。
+再据 composition_note 用 argument_units（列表）落实同一论证。以需要交代的发现、过程或判断组织单元，几组文献或案例可以共同建立、限定或改变一个判断，同一经历也可以连续叙述。每项只用 purpose、development 和 sources。purpose 用字符串说明本项推进了本节的哪处问题。development 用字符串写清要展开的事实、发现、行动及其如何影响相关判断。sources 用字符串列表保留已有出处与定位，无需引用时可用空列表。论证单元与自然段数量无关，保留事实条件和不确定性。定性细纲使用这两个字段组织每节内容，不预写正文，不输出 paragraphs。"""
+
+OUTLINE_OUTPUT = """输出前在本次生成内自检。试删一章或一节，全文会失去哪项必要依据或判断？试换顺序，递进部分是否用到了尚未建立的前提？并列部分可以换序，但要能指出删去一方会损失什么比较。再从结论倒查证据、理论和综述是否仍回答原问题。合并重复内容，调整脱离主线的安排，补足推理或收窄判断，不输出自检过程。
 只输出合法 JSON，包含 title, route, target_words, core_concept, framework_layers, core_argument, selections, chapters。"""
+
+
+def qualitative_instruction(target_words: int) -> str:
+    return f"""{ARGUMENT_PLAN}
+{QUALITATIVE_SECTION_PLAN}
+先读文献与经验，再定框架和章节。比较不同解释时保留既有研究中最有说服力的版本，不把作者未讨论的关系当成作者否定的关系。design_summary 中的设计事实沿用，分析维度与 provisional_explanations 仅供比较，可合并、调整或放弃。
+从最接近的研究出发，准确说明已有解释在什么条件下成立。把相关发现放到同一个解释问题上，说明它们合起来补充了哪些条件、改变了哪一步推断，或支持何种不同解释。据此指出尚待解释的具体关系。摘要只支持其明确陈述的内容，区分原文判断与本文推论。
+把可能的解释放回同一批材料比较，留意哪段经历会使判断不同。优先选择既能解释关键事实又能推进原有认识的主线。换地区、换对象或并列几种理论本身不构成贡献。若已有解释已经适用，就说明材料澄清了什么过程或边界，无需虚构冲突或创新。
+在 selections.literature.reason 标明关键文献的作者和年份，概括最接近的解释及共同评述，在 selections.framework.reason 说明本文如何接续该疑问及为何选择这一解释。在相关小节交代综述怎样提出这个疑问、框架怎样据此推导。core_argument 是待展开的中心判断，core_concept 可沿用既有概念，framework_layers 用 layer 和 derivation 记录至少两个相关的分析问题及推导。引言提出疑问，框架推导关系，把个案结局和实质发现留给经验分析。
+再选 structure_library 的选项，含 framework.qualitative_logic、framework.derivation_mode 和 analysis.structure。按既有比例分配约 {target_words} 字，综述与框架合计24%–34%。综述分2–3节。方法交代取材与分析。经验章先讲清行动和互动，再用比较推进或修正解释。结论回到共同评述。
+框架只清晰界定一次核心概念。按层展开时各层分别对应独立章或大节。依据材料选择人物历程、事件过程、跨案比较或混合叙事。为关键人物保留完整经历和互动，避免按理论标签切碎同一件事。章、节标题凝练学术，避免口语问句、操作说明、比喻和拟人。
+{OUTLINE_OUTPUT}"""
 
 
 def build_outline_request(work_dir: str | Path, *, target_words: int = 14000) -> dict:
@@ -76,19 +103,17 @@ def build_outline_request(work_dir: str | Path, *, target_words: int = 14000) ->
         instruction = qualitative_instruction(target_words)
     else:
         instruction = (
-            "你是社会学论文写作者。请严格依据给定的 structure_library（结构库 b.3）和 clean_brief（已定研究问题、研究思路、文献与经验材料），"
-            "先为每个模块从结构库中选定最贴合本课题的具体选项，再输出完整、逻辑递进的论文细纲（JSON）。\n"
+            f"{QUANTITATIVE_ARGUMENT_PLAN}\n"
+            "严格依据 structure_library 和 clean_brief，按上述论证需要为各模块选择具体选项。\n"
             "要求：\n"
             "1. 严格服从已定研究问题，不擅自改题；按结构库给定板块占比分配各章目标字数，确保文献综述与分析框架合计占全篇约 24%–34%。\n"
             "2. 文献综述必须拆分为 2–3 个独立小节（每组一个核心议题，每节安排 3–5 段，在每组内部展开同意、反对、继承、并列等文献关系），不得压进单个小节。\n"
-            "3. 若为定性研究，必须填写 core_concept（核心概念）、selections.framework.derivation_mode（概念推演方式 1/2/3）与 framework_layers（从核心概念一步步推演出的各分析层次列表）；"
-            "分析框架只做一次清晰概念界定并交代推演过程，禁止凭空宣布“拆为三层”，禁止写成定量式的“命题1、命题2、命题3”编号清单。\n"
-            "4. 框架推演出几层，后文经验分析就严格拆成对应的几个独立章节（或同一分析章下的对应几个平行大节），做到一层对一点。\n"
-            "5. 定性经验分析的每一个点内部必须按四步递进推演安排段落：先把核心事情经过说清楚 -> 从事实过程推出第一层机制 -> 带入对照事件逐层推出条件分化与边界 -> 收束本层并过渡到下一点；"
-            "禁止在一个分析节里用“第一条路径/第二条路径”“第一种回应/第二种回应”“首先/其次/最后”这种先贴标签再塞案例的平铺罗列。\n"
-            "6. 方法部分只写对象选择、资料收集、适用性与编码方式，禁止单设“研究边界/资料边界”小节，禁止写“覆盖有限、本文严格立足于……”之类的防御性免责话术；章节与小节标题须凝练学术，避免口语问句或“从核心概念推演三个分析层次”之类说明书式标题；不要使用比喻或拟人。\n"
+            "3. 在 selections.literature.reason 交代关键文献及待解疑问，在 selections.framework.reason 说明由此推导预期的依据，选择 framework.derivation、framework.goal 和 analysis.structure。清晰界定核心概念一次，写明各层推导及其对应的分析章或大节。\n"
+            "4. 保留 propositions_or_hypotheses 中的冻结假设及方向。理论预期、检验目标与实际结果严格区分，不按结果倒改假设。每项检验说明针对哪一预期、用什么比较区分解释，多个检验共同回答什么问题。\n"
+            "5. 仅据 quantitative_results 中已有结果逐项讨论假设，保留效应大小、不确定性及不显著或相反结果，区分探索性发现与预设检验、关联与因果。缺少相应结果时只安排待检验的问题和判别依据，core_argument 与结论均不得预判。\n"
+            "6. 方法部分聚焦对象与样本选择、数据收集及适用性、变量编码与测量、模型和识别策略，禁止单设“研究边界/资料边界”小节，禁止写“覆盖有限、本文严格立足于……”之类的防御性免责话术；章节与小节标题须凝练学术，避免口语问句或“从核心概念推演三个分析层次”之类说明书式标题；不要使用比喻或拟人。\n"
             f"7. 目标全文字数约 {target_words} 字。\n"
-            "只输出一个合法 JSON 对象，包含 title, route, target_words, core_concept, framework_layers, core_argument, selections, chapters。"
+            f"{OUTLINE_OUTPUT}"
         )
     request = {
         "stage": "writing_b3_outline",
@@ -109,6 +134,40 @@ def _chapter_modules(ch: dict) -> set[str]:
     if isinstance(mod, list):
         return {str(m).strip() for m in mod if str(m).strip()}
     return set()
+
+
+def _point_text(para):
+    if not isinstance(para, dict):
+        return str(para)
+    return " ".join(str(para[key]) for key in
+                    ("question", "argument", "evidence", "reasoning", "relation", "task") if para.get(key))
+
+
+def _uses_argument_units(section: dict, route: str) -> bool:
+    return route == "qualitative" and ("composition_note" in section or "argument_units" in section)
+
+
+def _validate_argument_units(section: dict, location: str) -> list[str]:
+    errors = []
+    note = section.get("composition_note")
+    if not isinstance(note, str) or not note.strip():
+        errors.append(f"{location}缺少写作思路 composition_note")
+    units = section.get("argument_units")
+    if not isinstance(units, list) or not units:
+        errors.append(f"{location}缺少论证单元 argument_units")
+        return errors
+    for index, unit in enumerate(units, 1):
+        if not isinstance(unit, dict):
+            errors.append(f"{location}第{index}个论证单元须为对象")
+            continue
+        for field in ("purpose", "development"):
+            value = unit.get(field)
+            if not isinstance(value, str) or not value.strip():
+                errors.append(f"{location}第{index}个论证单元缺少 {field}")
+        sources = unit.get("sources")
+        if not isinstance(sources, list) or any(not isinstance(source, str) for source in sources):
+            errors.append(f"{location}第{index}个论证单元的 sources 须为字符串列表")
+    return errors
 
 
 def validate_outline(outline: dict, route: str | None = None) -> list[str]:
@@ -234,7 +293,17 @@ def validate_outline(outline: dict, route: str | None = None) -> list[str]:
                     errors.append(f"第{idx}章第{s_idx}节标题包含禁止的审计/边界表述: {stitle}")
             if actual_route == "qualitative" and QUAL_PROPOSITION_LIST_RE.search(stitle):
                 errors.append(f"定性细纲禁止使用定量式命题编号标题: {stitle}")
-            paras = sec.get("paragraphs", [])
+            if _uses_argument_units(sec, actual_route):
+                invalid = _validate_argument_units(sec, f"第{idx}章第{s_idx}节")
+                if invalid:
+                    errors.extend(invalid)
+                    continue
+                # Apply existing content checks to either format, never to source labels.
+                paras = [sec["composition_note"]] + [
+                    unit["development"] + " " + unit["purpose"] for unit in sec["argument_units"]
+                ]
+            else:
+                paras = sec.get("paragraphs", [])
             if not isinstance(paras, list) or not paras:
                 errors.append(f"第{idx}章第{s_idx}节缺少段落任务 paragraphs")
                 continue
@@ -280,7 +349,8 @@ def validate_outline(outline: dict, route: str | None = None) -> list[str]:
 
 def render_outline_markdown(outline: dict) -> str:
     """Render validated outline JSON to human-readable Markdown."""
-    lib = load_structure_library(outline.get("route", "qualitative"))["modules"]
+    route = outline.get("route") or "qualitative"
+    lib = load_structure_library(route)["modules"]
     sel = outline.get("selections", {})
     total_w = sum(ch.get("target_words", 0) for ch in outline.get("chapters", []) if isinstance(ch.get("target_words"), (int, float)))
     lines = [
@@ -349,6 +419,14 @@ def render_outline_markdown(outline: dict) -> str:
             lines.append(f"#### {idx}.{s_idx} {sec.get('title', '')}{role_tag}")
             if sec.get("goal"):
                 lines.append(f"- 本节目标：{sec.get('goal')}")
+            if _uses_argument_units(sec, route):
+                lines.extend(["", f"**写作思路**　{sec['composition_note']}", "", "**论证单元**", ""])
+                for unit in sec["argument_units"]:
+                    lines.append(f"- **{unit['purpose']}**　{unit['development']}")
+                    if unit["sources"]:
+                        lines.append(f"  依据：{'；'.join(unit['sources'])}")
+                lines.append("")
+                continue
             for p_idx, para in enumerate(sec.get("paragraphs", []), 1):
                 if isinstance(para, dict):
                     task = para.get("task", "")
