@@ -16,7 +16,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from ingest import LANGUAGE_LIB, load_json, sha256_file, write_json
+from ingest import FORMAL_RANGE, LANGUAGE_LIB, load_json, sha256_file, write_json
 
 INTERNAL_ID_RE = re.compile(
     r"\b(?:A_[0-9a-f]{12,}|T_[0-9a-f]{12,}|M\d{2,3}|D[1-9]\b|E0?\d\b|MAT_\d{3})\b"
@@ -158,6 +158,50 @@ def _is_analysis_chapter(chapter_title: str, outline: dict) -> bool:
             return "analysis" in mods
     non_analysis_tokens = ("问题", "引言", "绪论", "文献", "综述", "框架", "理论", "方法", "研究设计", "案例介绍", "事件资料", "结论", "讨论")
     return not any(tok in clean for tok in non_analysis_tokens)
+
+
+def _length_report(outline, chapter_chars, body_chars, warnings):
+    from outline_b import _chapter_modules, load_structure_library
+    plan = outline.get("chapters", [])
+    target = outline.get("target_words") or sum(ch.get("target_words", 0) for ch in plan)
+    lo, hi = FORMAL_RANGE
+    if target and not lo <= target <= hi:
+        lo, hi = round(target * .8), round(target * 1.2)
+    if not lo <= body_chars <= hi:
+        warnings.append(f"正文 {body_chars} 字符，建议范围 {lo}–{hi}")
+    if target and abs(body_chars-target) > .15 * target:
+        warnings.append(f"正文偏离细纲目标 {target} 超过15%")
+    ratios = load_structure_library(outline.get("route"))["section_distribution_ratio"]
+    def key(s):
+        return re.sub(r"^(?:第?[一二三四五六七八九十百\d]+[章节、.． ]+)", "", s.strip()).strip()
+    lookup = {key(ch["title"]): ch for ch in plan}
+    totals = {}
+    report = []
+    seen = set()
+    for title, chars in chapter_chars.items():
+        ch = lookup.get(key(title))
+        pct = 100 * chars / max(1, body_chars)
+        report.append(dict(chapter=title, chars=chars, ratio_pct=round(pct, 1),
+                           target_words=ch.get("target_words") if ch else None))
+        if not ch:
+            warnings.append(f"未匹配细纲章节：{title}")
+            continue
+        seen.add(key(title))
+        mods = _chapter_modules(ch)
+        if len(mods) == 1:
+            mod = next(iter(mods))
+            totals[mod] = totals.get(mod, 0) + chars
+        if mods & {"literature", "framework"}:
+            totals["literature_plus_framework"] = totals.get("literature_plus_framework", 0) + chars
+    for missing in sorted(lookup.keys() - seen):
+        warnings.append(f"缺少计划章节：{missing}")
+    for name, count in totals.items():
+        if name in ratios:
+            low, high = ratios[name]
+            share = count / max(body_chars, 1)
+            if not low <= share <= high:
+                warnings.append(f"{name} 占比 {share:.1%}，建议 {low:.0%}–{high:.0%}")
+    return report, {k: round(v * 100 / max(body_chars, 1), 2) for k, v in totals.items()}
 
 
 def check_manuscript(work_dir: str | Path, markdown_text: str, references: list[dict]) -> dict:
@@ -312,14 +356,7 @@ def check_manuscript(work_dir: str | Path, markdown_text: str, references: list[
     if expected_chapters and len(h2_headings) != expected_chapters:
         warnings.append(f"正文章节数({len(h2_headings)})与细纲章节数({expected_chapters})不同")
 
-    distribution = [
-        {
-            "chapter": title,
-            "chars": cnt,
-            "ratio_pct": round(cnt / body_chars * 100, 1) if body_chars else 0.0,
-        }
-        for title, cnt in chapter_chars.items()
-    ]
+    distribution, module_pct = _length_report(outline, chapter_chars, body_chars, warnings)
 
     return {
         "status": "passed" if not errors else "needs_revision",
@@ -333,6 +370,7 @@ def check_manuscript(work_dir: str | Path, markdown_text: str, references: list[
             "references_cited": len(used_markers),
         },
         "distribution": distribution,
+        "module_pct": module_pct,
         "headings": h2_headings,
     }
 

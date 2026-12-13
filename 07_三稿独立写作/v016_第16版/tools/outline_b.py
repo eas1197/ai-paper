@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from ingest import STRUCTURE_LIB, load_json, sha256_file, write_json
+from ingest import DEFAULT_WORDS, FORMAL_RANGE, STRUCTURE_LIB, load_json, sha256_file, write_json
 
 FORBIDDEN_SECTION_PATTERNS = [
     re.compile(r"证据缺项|核验门槛|核查门槛|材料缺口|可证边界|可证范围|未核实|仍未知|研究边界|资料边界|从核心概念推演[一二三四五六七八九十\d]+个"),
@@ -103,7 +103,7 @@ def qualitative_instruction(target_words: int) -> str:
 {OUTLINE_OUTPUT}"""
 
 
-def build_outline_request(work_dir: str | Path, *, target_words: int = 14000) -> dict:
+def build_outline_request(work_dir: str | Path, *, target_words: int = DEFAULT_WORDS) -> dict:
     """Build a clean, concise outline generation request driven by structure_library v3 (b.3)."""
     work = Path(work_dir).resolve()
     brief = load_json(work / "clean_brief.json")
@@ -133,6 +133,8 @@ def build_outline_request(work_dir: str | Path, *, target_words: int = 14000) ->
             f"7. 目标全文字数约 {target_words} 字。\n"
             f"{OUTLINE_OUTPUT}"
         )
+    if FORMAL_RANGE[0] <= target_words <= FORMAL_RANGE[1]:
+        instruction += "\n正文常规篇幅为14,000–20,000有效字符，按结构库比例和实际论证需要配置各章。"
     request = {
         "stage": "writing_b3_outline",
         "route": route,

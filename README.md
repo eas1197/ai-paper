@@ -11,9 +11,9 @@
 
 ---
 
-## AI Paper 6.0C 交付版（2026-12-10 默认切换至 v016 / 写作b.3 极简写作流程）
+## AI-Paper 6.0C 与 V16
 
-正式候选采用 B 路线和 light 审查。2026-12-10 已将基于[语言库与结构库要求](语言库与结构库要求.md)打造的 **`v016_第16版`（原 `写作b.3`）** 晋升为默认写作入口，并与上游选题冻结（`topic s08`）直接打通：自动剥离后台审计字段 → 结构库分模块选方案出细纲（文献 2–3 组独立分节、定性核心概念自然推演并与经验章一一对应、经验章内部递进推演）→ 语言库适度学术书面语成文 + 纯程序底线检查（取消大模型文本审查，拦截硬审计与软免责套话、作者/研究载体开头、定性命题清单与分点罗列）→ 严格按《中国社会科学》体例导出 DOCX。旧版 V14/V15 保留在 `write-legacy` / `plan` 入口供兼容使用。
+正式候选支持联网亲历与本地田野两种来源，按所选学科生成问题。联网 3→1，本地 2→1，每题初查 3 篇后进行一次独立横评。胜题交接正式研究，执行九刊检索与 3＋30 去重配置。默认写作入口为 V16，承接冻结设计，生成细纲与正文请求，经程序检查后导出 DOCX。
 
 [2026-12-10 更新说明与版本路径](CHANGELOG_2026-12-10.md) · [语言库与结构库要求](语言库与结构库要求.md) · [版本与验收说明](docs/v6.0/README.md) · [运行手册](docs/v6.0/workflow.md)
 
@@ -36,60 +36,18 @@
 
 ```mermaid
 flowchart TD
-    BASE["公共知识底座 01–03｜期刊库、文章结构、学术语言"]
-    A["公开亲历 ≥30｜至少5个生活领域｜场域比较"]
-    A2["≥10题筛5｜五题同批独评选2"]
-    B["两题各初查3篇｜独立比较自主定题"]
-    B2["仅胜题补查30篇并跨阶段去重"]
-    C2{"终审：独立轻审与标准社会学门禁"}
-    C{"学术初审与材料可行性审查"}
-    D["S08 研究设计冻结"]
-    R["补证、返修或保留待研究"]
-    E{"06 研究方法分流"}
-    Q["定量研究｜数据处理、统计建模、稳健性分析"]
-    T["定性研究｜理论预审、定向采集、经验矩阵独审"]
-    W["07 V15 递进规划独审与 V14 逐章起草、程序合成"]
-    V{"独立质量复核"}
-    S["08 多稿评审与优选（可选）"]
-    F["论文交付｜规范文稿、证据台账与 DOCX"]
-    P["09 期刊投稿适配（可选）"]
-
-    BASE -.研究范式.-> A
-    A --> A2 --> B --> C
-    C -->|通过| B2 --> C2
-    C2 -->|通过| D --> E
-    C2 -->|待核或返修| R
-    C -->|待核或返修| R
-    R -.继续深化.-> B
-    E -->|定量| Q
-    E -->|定性| T
-    Q --> W
-    T --> W
-    BASE -.结构与语言规则.-> W
-    W --> V
-    V -->|修改| W
-    V -->|单稿通过| F
-    V -->|多稿模式| S --> F
-    F -.按需启用.-> P
-
-    classDef resource fill:#ede9fe,stroke:#8b5cf6,color:#312e81
-    classDef research fill:#e0f2fe,stroke:#0284c7,color:#0c4a6e
-    classDef gate fill:#fef3c7,stroke:#d97706,color:#78350f
-    classDef analysis fill:#dcfce7,stroke:#16a34a,color:#14532d
-    classDef writing fill:#e0e7ff,stroke:#6366f1,color:#312e81
-    classDef delivery fill:#d1fae5,stroke:#059669,color:#064e3b
-    classDef optional fill:#f1f5f9,stroke:#94a3b8,color:#334155,stroke-dasharray:5 3
-
-    class BASE resource
-    class A,B,B2,D research
-    class C,C2,E,V gate
-    class Q,T analysis
-    class W writing
-    class F delivery
-    class R,S,P optional
+    A["联网亲历 · 3 个候选"] --> C["分学科选题 · 每题初查 3 篇"]
+    B["本地田野 · 2 个候选"] --> C
+    C --> D["一次独立横评 · 选 1 题"]
+    D --> E["正式交接 · 九刊 3＋30 去重"]
+    E --> F["研究审查与设计冻结"]
+    F --> G["定量分析"]
+    F --> H["定性分析"]
+    G --> I["V16 细纲与正文请求"]
+    H --> I
+    I --> J["程序核验 · 引注、书目与篇幅"]
+    J --> K["DOCX 导出"]
 ```
-
-**架构原则：** 01–03 模块构成可反复复用的公共知识底座；每篇研究独立完成选题、文献、设计与分析。6.0C 是冻结前的可选轻审策略，S08 之后进入相应研究方法和 V14/V15 写作流程。全流程由 00 项目控制统一调度，10 共享证据与契约提供 33 张标准数据契约表及 SHA-256 证据追踪；12 参考项目与迁移提供配套支持。未通过门禁的研究不强行进入论文交付。
 
 
 ---
@@ -142,23 +100,17 @@ python socioweave.py audit
 python socioweave.py incubate --topic "教育与阶层" --paradigm quant
 ```
 
-### 两种研究运行模式
-
-系统按研究运行模式设置文献检索规模，均沿用相同的证据真实性、相关性与去重要求。
-
-| 模式 | 启动参数 | 文献初查 | 文献补查 | 合并去重目标 |
-| --- | --- | ---: | ---: | ---: |
-| 实验模式 | `--mode dev`（默认） | 5 篇 | 5 篇 | 10 篇 |
-| 正式候选模式 | `--mode formal` | 5 篇 | 35 篇 | 40 篇 |
-
-正式自主选题从真实个人亲历出发，优先关注中国重要社会发展议题。全量候选筛五题，独立横评一次比较五题再选两题。两题各查中文两篇、英文一篇，独立比较后确定胜题。胜题通过正式初审和设计审查后补查中文十九篇、英文十一篇，沿用学术门禁和跨阶段去重。
+### 生产入口
 
 ```bash
-python socioweave.py topic funnel study001
-python socioweave.py write export --attempt PATH
+python socioweave.py topic funnel study-web --case-source web --discipline 社会学
+python socioweave.py topic funnel study-local --case-source local --discipline 社会学 --material path/to/material
+python socioweave.py topic handoff study-web
+python socioweave.py write start FROZEN_RUN
+python socioweave.py write typeset --work-dir runs/writing_v016/FROZEN_RUN
 ```
 
-Word 导出默认使用《中国社会科学》体例。可显式使用 `--word author_date`。继续旧运行时保留其原文献配额，接口和凭证要求见[运行手册](docs/v6.0/workflow.md)。
+V16 定性细纲先展开研究问题，再以分节思路和论证单元组织材料及来源。正文段落按论证组织，独立功能章使用统一名称。常规建议为 14,000–20,000 有效正文字符，默认按 17,000 规划，各章使用比例式分配。完整交接命令见[运行手册](docs/v6.0/workflow.md)。
 
 ### Python 模块调用示例
 

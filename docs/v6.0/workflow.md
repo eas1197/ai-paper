@@ -1,7 +1,16 @@
 # 6.0C 正式候选运行手册
 
-新建正式自主选题使用 `python socioweave.py topic funnel study001`。至少核验 30 条公开个人亲历，覆盖至少 5 个生活领域，从至少 10 个问题中筛 5 题，再由独立评阅者一次比较五题并选 2 题。
-两题各初查中文 2 篇、英文 1 篇，独立比较后自主定题。胜题自动进入 `runs_candidate`，三篇回执原样复用。完成独立学术与材料设计意见记录后，仅对胜题补查 30 篇（中文 19 篇、英文 11 篇），最终共 33 篇并跨阶段去重。运行目录保留材料、全部候选、分轮横评、检索与备选题记录。
+正式候选支持联网亲历与本地田野两种来源，按所选学科生成问题。联网 3→1，本地 2→1，每题初查 3 篇后进行一次独立横评。胜题交接正式研究，执行九刊检索与 3＋30 去重配置。默认写作入口为 V16，承接冻结设计，生成细纲与正文请求，经程序检查后导出 DOCX。
+
+```bash
+python socioweave.py topic funnel study-web --case-source web --discipline 社会学
+python socioweave.py topic funnel study-local --case-source local --discipline 社会学 --material path/to/material
+python socioweave.py topic handoff study-web
+python socioweave.py write start FROZEN_RUN
+python socioweave.py write typeset --work-dir runs/writing_v016/FROZEN_RUN
+```
+
+初查默认中文 2 篇、英文 1 篇。胜题正式补查中文 19 篇、英文 11 篇。研究设计冻结后才进入 V16。常规篇幅建议为 14,000–20,000 有效正文字符，默认目标 17,000，实际分配参照结构库。
 
 以下手工入口供原有运行和明确指定议题的兼容操作。旧正式候选 B/light 初查 5 篇、补查 35 篇。国内题默认初查中文 3 篇、英文 2 篇，补查中文 22 篇、英文 13 篇。国际或跨国议题可在初始化时用 `--literature-allocation allocation.json` 提供分配和学术理由。跨阶段去重。实验模式使用 `--mode dev`，初查和补查各 5 篇，完整实验论文可在初始化时加 `--full-paper`。
 
@@ -37,7 +46,7 @@ $run = '00_项目控制/v009_第9版/runs_candidate/study_001'
 python socioweave.py qual --run $run --attempt attempt_001 --conversion conversion.json --framework framework.json --theory-review REVIEW_DIR
 python socioweave.py qual --run $run --attempt attempt_001 --matrix findings.json
 
-python socioweave.py write start study_001 --mode formal --target-words 18000
+python socioweave.py write start study_001 --mode formal --target-words 17000
 python socioweave.py write status study_001
 python socioweave.py write save-outline --work-dir runs/writing_v016/study_001 --outline-json outline.json
 python socioweave.py write draft-request --work-dir runs/writing_v016/study_001

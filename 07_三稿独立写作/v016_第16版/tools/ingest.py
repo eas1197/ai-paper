@@ -56,6 +56,10 @@ AUDIT_STRIP_KEYS = {
 }
 
 
+DEFAULT_WORDS = 17000
+FORMAL_RANGE = (14000, 20000)
+
+
 def sha256_file(path: Path) -> str:
     h = hashlib.sha256()
     with path.open("rb") as fh:

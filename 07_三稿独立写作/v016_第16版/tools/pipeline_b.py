@@ -10,7 +10,7 @@ TOOLS_DIR = Path(__file__).resolve().parent
 if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
-from ingest import default_work_dir, ingest_candidate_run, load_json, resolve_topic_run  # noqa: E402
+from ingest import DEFAULT_WORDS, default_work_dir, ingest_candidate_run, load_json, resolve_topic_run  # noqa: E402
 from outline_b import build_outline_request, save_outline  # noqa: E402
 from draft_b import build_draft_request, save_draft  # noqa: E402
 from typeset_b import typeset_work_dir  # noqa: E402
@@ -22,7 +22,7 @@ def start_from_topic(
     mode: str = "formal",
     work_dir: str | Path | None = None,
     analysis_attempt: str = "attempt_001",
-    target_words: int = 18000,
+    target_words: int = DEFAULT_WORDS,
 ) -> dict:
     """Connect directly to a frozen upstream topic run (s08_topic.json) and prepare outline generation."""
     src = resolve_topic_run(run_id_or_path, mode=mode)
@@ -185,7 +185,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--mode", choices=("formal", "dev"), default="formal")
     p.add_argument("--work-dir", help="输出写作工作目录（默认 runs/writing_v016/<run_id>）")
     p.add_argument("--analysis-attempt", default="attempt_001")
-    p.add_argument("--target-words", type=int, default=18000)
+    p.add_argument("--target-words", type=int, default=DEFAULT_WORDS)
     p.set_defaults(func=cmd_start)
 
     p = sub.add_parser("status", help="查看当前写作进度与下一步指令")
@@ -203,7 +203,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("outline-request", help="生成基于结构库的细纲请求")
     p.add_argument("--work-dir", required=True)
-    p.add_argument("--target-words", type=int, default=18000)
+    p.add_argument("--target-words", type=int, default=DEFAULT_WORDS)
     p.set_defaults(func=cmd_outline_request)
 
     p = sub.add_parser("save-outline", help="校验并冻结细纲")
