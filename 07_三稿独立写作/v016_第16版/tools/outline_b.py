@@ -73,9 +73,27 @@ OUTLINE_OUTPUT = """输出前在本次生成内自检。试删一章或一节，
 只输出合法 JSON，包含 title, route, target_words, core_concept, framework_layers, core_argument, selections, chapters。"""
 
 
+FUNCTION_TITLES = {"problem": "问题提出", "literature": "文献评述", "framework": "分析框架",
+                   "method": "研究材料与分析方法", "conclusion": "结论与讨论"}
+TITLE_RULE = ("独立功能章依次使用" + "、".join(FUNCTION_TITLES.values()) +
+              "。研究方法后、结论前的经验章按内容命名。问题提出连贯成文，不设小标题，节内思路仍保留在细纲中。")
+
+
+def academic_outline(plan):
+    from copy import deepcopy
+    plan = deepcopy(plan)
+    plan["heading_policy"] = "qualitative_academic_v1"
+    for ch in plan["chapters"]:
+        modules = _chapter_modules(ch)
+        if len(modules) == 1:
+            ch["title"] = FUNCTION_TITLES.get(next(iter(modules)), ch["title"])
+    return plan
+
+
 def qualitative_instruction(target_words: int) -> str:
     return f"""{ARGUMENT_PLAN}
 {QUALITATIVE_SECTION_PLAN}
+{TITLE_RULE}
 先读文献与经验，再定框架和章节。比较不同解释时保留既有研究中最有说服力的版本，不把作者未讨论的关系当成作者否定的关系。design_summary 中的设计事实沿用，分析维度与 provisional_explanations 仅供比较，可合并、调整或放弃。
 从最接近的研究出发，准确说明已有解释在什么条件下成立。把相关发现放到同一个解释问题上，说明它们合起来补充了哪些条件、改变了哪一步推断，或支持何种不同解释。据此指出尚待解释的具体关系。摘要只支持其明确陈述的内容，区分原文判断与本文推论。
 把可能的解释放回同一批材料比较，留意哪段经历会使判断不同。优先选择既能解释关键事实又能推进原有认识的主线。换地区、换对象或并列几种理论本身不构成贡献。若已有解释已经适用，就说明材料澄清了什么过程或边界，无需虚构冲突或创新。
@@ -444,6 +462,10 @@ def save_outline(work_dir: str | Path, outline: dict) -> dict:
     work = Path(work_dir).resolve()
     brief = load_json(work / "clean_brief.json")
     errors = validate_outline(outline, route=brief["route"])
+    if not errors and brief["route"] == "qualitative" and all(
+        "composition_note" in s for ch in outline["chapters"] for s in ch["sections"]
+    ):
+        outline = academic_outline(outline)
     result = {"status": "passed" if not errors else "invalid", "errors": errors}
     if not errors:
         json_path = write_json(work / "outline.json", outline)

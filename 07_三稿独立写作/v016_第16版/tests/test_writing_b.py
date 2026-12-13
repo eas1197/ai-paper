@@ -282,6 +282,27 @@ class WritingB3PipelineTest(unittest.TestCase):
         unit["development"] = "需要明确说明的是，资料覆盖有限。"
         self.assertIn("防御性", str(validate_outline(plan)))
 
+    def test_academic_headings_and_register(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp) / "writing"
+            ingest_candidate_run(_make_fake_upstream(Path(tmp)), work)
+            plan = _sample_outline_v3()
+            for ch in plan["chapters"]:
+                for s in ch["sections"]:
+                    s.pop("paragraphs", None)
+                    s.update(composition_note="先叙述再比较", argument_units=[
+                        dict(purpose="比较时间", development="两家人的节奏不同", sources=[])])
+            self.assertEqual(save_outline(work, plan)["errors"], [])
+            req = build_draft_request(work)
+            chapters = req["outline"]["chapters"]
+            self.assertEqual(chapters[0]["title"], "问题提出")
+            self.assertEqual(chapters[-1]["title"], "结论与讨论")
+            self.assertIn("学术书面语", str(req["language_library"]))
+            self.assertEqual(chapters[3]["title"], plan["chapters"][3]["title"])
+            errors = check_manuscript(work, "# 论文\n## 一、导言\n### 小节\n文字", [])["errors"]
+            self.assertIn("问题提出不设小标题", errors)
+            self.assertIn("功能章标题应为问题提出", errors)
+
     def test_quantitative_hypotheses_are_preserved(self):
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)

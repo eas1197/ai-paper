@@ -82,11 +82,18 @@ def build_draft_request(work_dir: str | Path) -> dict:
     qualitative = brief["route"] == "qualitative"
     if not qualitative:
         lang["rules"].pop("qualitative_outline_to_prose", None)
+        lang["rules"].pop("academic_register", None)
     if qualitative:
         outline = _without_editorial_notes(outline)
+        analysis_style = ""
+        if outline.get("heading_policy") == "qualitative_academic_v1":
+            from outline_b import TITLE_RULE
+            analysis_style = TITLE_RULE + lang["rules"]["academic_register"] + "\n"
+        else:
+            lang["rules"].pop("academic_register", None)
         # Keep the research record intact. Only the selected outline guides the prose.
         brief = {k: v for k, v in brief.items() if k != "propositions_or_hypotheses"}
-        analysis_guidance = (
+        analysis_guidance = analysis_style + (
             "先从各节 composition_note 理解问题怎样沿着事实与发现展开，再读 argument_units 的 purpose、development 和 sources。旧 paragraphs 与 task 仍按原材料理解。一个单元可以跨多个自然段，作者可拆分、合并或调整叙述顺序。连续交代背景、经历或文献后可以集中分析。自然段须与上下文有实质联系，无须每段独立得出结论。不要复述写作指令或用过渡语替代推理，可结合材料深化解释。\n"
             "5. 按细纲分节与篇幅写作。沿 selections.literature.reason 和 framework.reason 的实质关系展开，"
             "综述末段说清已有解释共同留下的疑问，框架开头直接回应，区分文献原意与本文推论。"
@@ -285,6 +292,22 @@ def check_manuscript(work_dir: str | Path, markdown_text: str, references: list[
         errors.append(f"references 中存在正文未引用的条目: {'、'.join(unused)}")
 
     h2_headings = list(chapter_chars.keys())
+    if route == "qualitative" and outline.get("heading_policy") == "qualitative_academic_v1":
+        from outline_b import FUNCTION_TITLES, _chapter_modules
+        blocks = re.split(r"(?m)^##[ \t]+", markdown_text)[1:]
+        blocks = [s for s in blocks if s.split("\n", 1)[0].strip() not in ("摘要", "内容提要")]
+        if len(blocks) != len(outline["chapters"]):
+            errors.append("正文章节数与学术细纲不一致")
+        for ch, block in zip(outline["chapters"], blocks):
+            mods = _chapter_modules(ch)
+            if len(mods) != 1 or not mods <= FUNCTION_TITLES.keys():
+                continue
+            name = FUNCTION_TITLES[next(iter(mods))]
+            title = block.split("\n", 1)[0].strip()
+            if re.sub(r"^[一二三四五六七八九十]+、\s*", "", title) != name:
+                errors.append(f"功能章标题应为{name}")
+            if "problem" in mods and re.search(r"(?m)^\s*(?:#{3,6}\s|（[一二三四五六七八九十]+）)", block):
+                errors.append("问题提出不设小标题")
     expected_chapters = len(outline.get("chapters", []))
     if expected_chapters and len(h2_headings) != expected_chapters:
         warnings.append(f"正文章节数({len(h2_headings)})与细纲章节数({expected_chapters})不同")
