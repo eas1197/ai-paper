@@ -13,6 +13,7 @@ if str(TOOLS_DIR) not in sys.path:
 from ingest import DEFAULT_WORDS, default_work_dir, ingest_candidate_run, load_json, resolve_topic_run  # noqa: E402
 from outline_b import build_outline_request, save_outline  # noqa: E402
 from draft_b import build_draft_request, save_draft  # noqa: E402
+import voice_b
 from typeset_b import typeset_work_dir  # noqa: E402
 
 
@@ -23,11 +24,15 @@ def start_from_topic(
     work_dir: str | Path | None = None,
     analysis_attempt: str = "attempt_001",
     target_words: int = DEFAULT_WORDS,
+    voice_edit: bool | None = None,
 ) -> dict:
     """Connect directly to a frozen upstream topic run (s08_topic.json) and prepare outline generation."""
     src = resolve_topic_run(run_id_or_path, mode=mode)
     work = Path(work_dir).resolve() if work_dir else default_work_dir(src)
+    prior = load_json(work / "manifest.json") if (work / "manifest.json").is_file() else None
     manifest = ingest_candidate_run(src, work, analysis_attempt=analysis_attempt)
+    voice_b.configure(work, voice_edit if voice_edit is not None else
+                      (prior.get("voice_edit", False) if prior is not None else mode == "formal"))
     req = build_outline_request(work, target_words=target_words)
     return {
         "status": "outline_ready",
@@ -47,6 +52,7 @@ def start_from_topic(
             f'python socioweave.py write save-outline --work-dir "{work}" --outline-json <outline.json>',
             f'python socioweave.py write draft-request --work-dir "{work}"',
             f'python socioweave.py write save-draft --work-dir "{work}" --manuscript-md <manuscript.md> --references-json <references.json>',
+            *([f'python socioweave.py write voice-run --work-dir "{work}"'] if voice_b.enabled(work) else []),
             f'python socioweave.py write typeset --work-dir "{work}"',
         ],
     }
@@ -71,6 +77,8 @@ def inspect_status(target: str | Path) -> dict:
 
     if typeset_ok:
         stage = "typeset_passed"
+    elif draft_ok and voice_b.enabled(work):
+        stage = "voice_passed" if voice_b.accepted(work) else "voice_pending"
     elif draft_ok:
         stage = "draft_passed"
     elif _exists("draft_request.json"):
@@ -108,6 +116,7 @@ def cmd_start(args):
         work_dir=args.work_dir,
         analysis_attempt=args.analysis_attempt,
         target_words=args.target_words,
+        voice_edit=args.voice_edit,
     )
     print(json.dumps(res, ensure_ascii=False, indent=2))
 
@@ -129,7 +138,10 @@ def cmd_status(args):
 def cmd_ingest(args):
     src = resolve_topic_run(args.source_dir, mode=args.mode)
     work = Path(args.work_dir).resolve() if args.work_dir else default_work_dir(src)
+    prior = load_json(work / "manifest.json") if (work / "manifest.json").is_file() else None
     result = ingest_candidate_run(src, work, analysis_attempt=args.analysis_attempt)
+    voice_b.configure(work, args.voice_edit if args.voice_edit is not None else
+                      (prior.get("voice_edit", False) if prior is not None else args.mode == "formal"))
     print(json.dumps(result, ensure_ascii=False, indent=2))
 
 
@@ -162,8 +174,26 @@ def cmd_save_draft(args):
         md_text = Path(args.manuscript_md).read_text(encoding="utf-8-sig")
         refs = load_json(Path(args.references_json))
     result = save_draft(args.work_dir, md_text, refs)
+    if result["status"] == "passed" and voice_b.enabled(args.work_dir):
+        result["voice_request"] = voice_b.prepare(args.work_dir)
     print(json.dumps(result, ensure_ascii=False, indent=2))
     if result["status"] != "passed":
+        sys.exit(1)
+
+
+def cmd_voice(args):
+    work = Path(args.work_dir).resolve()
+    if args.command == "voice-request":
+        report = voice_b.prepare(work)
+    elif args.command == "voice-run":
+        report = voice_b.run_native(work)
+    else:
+        path = Path(args.response)
+        payload = load_json(path) if path.suffix.lower() == ".json" else {
+            "manuscript": path.read_text(encoding="utf-8-sig")}
+        report = voice_b.receive(work, payload["manuscript"], args.request_id)
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    if report.get("status") == "needs_recovery":
         sys.exit(1)
 
 
@@ -186,6 +216,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--work-dir", help="输出写作工作目录（默认 runs/writing_v016/<run_id>）")
     p.add_argument("--analysis-attempt", default="attempt_001")
     p.add_argument("--target-words", type=int, default=DEFAULT_WORDS)
+    p.add_argument("--voice-edit", action=argparse.BooleanOptionalAction, default=None)
     p.set_defaults(func=cmd_start)
 
     p = sub.add_parser("status", help="查看当前写作进度与下一步指令")
@@ -199,6 +230,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--mode", choices=("formal", "dev"), default="formal")
     p.add_argument("--work-dir")
     p.add_argument("--analysis-attempt", default="attempt_001")
+    p.add_argument("--voice-edit", action=argparse.BooleanOptionalAction, default=None)
     p.set_defaults(func=cmd_ingest)
 
     p = sub.add_parser("outline-request", help="生成基于结构库的细纲请求")
@@ -221,6 +253,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--manuscript-md")
     p.add_argument("--references-json")
     p.set_defaults(func=cmd_save_draft)
+
+    for command in ("voice-request", "voice-run", "save-voice"):
+        voice_parser = sub.add_parser(command, help="全文语言统修")
+        voice_parser.add_argument("--work-dir", required=True)
+        if command == "save-voice":
+            voice_parser.add_argument("--response", required=True)
+            voice_parser.add_argument("--request-id", required=True)
+        voice_parser.set_defaults(func=cmd_voice)
 
     p = sub.add_parser("typeset", help="按《中国社会科学》版式导出 Word 文档并校验")
     p.add_argument("--work-dir", required=True)

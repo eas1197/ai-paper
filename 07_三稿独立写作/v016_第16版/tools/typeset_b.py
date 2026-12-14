@@ -97,7 +97,8 @@ def typeset_work_dir(work_dir: str | Path, *, output_name: str = "manuscript-chi
     if draft_check.get("status") != "passed":
         raise ValueError(f"正文程序底线检查未通过，禁止排版: {draft_check.get('errors')}")
 
-    md_path = work / "manuscript.md"
+    from voice_b import export_source
+    md_path = export_source(work)
     references = load_json(work / "references.json")
     out_path = work / output_name
     export_word(md_path, out_path, profile="china_social_sciences", references=references)

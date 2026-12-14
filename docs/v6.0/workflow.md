@@ -51,6 +51,7 @@ python socioweave.py write status study_001
 python socioweave.py write save-outline --work-dir runs/writing_v016/study_001 --outline-json outline.json
 python socioweave.py write draft-request --work-dir runs/writing_v016/study_001
 python socioweave.py write save-draft --work-dir runs/writing_v016/study_001 --manuscript-md manuscript.md --references-json references.json
+python socioweave.py write voice-run --work-dir runs/writing_v016/study_001
 python socioweave.py write typeset --work-dir runs/writing_v016/study_001
 ```
 
@@ -60,3 +61,12 @@ python socioweave.py write typeset --work-dir runs/writing_v016/study_001
 旧版 V15/V14 写作链路保留在 `write-legacy` 与 `plan` 入口中供兼容回溯使用（`python socioweave.py write-legacy status --s08-run $run`）。定量分支沿用 [06 定量分析契约](../../06_数据方法与分析/v004_第4版/模块说明.md)。
 
 [离线验收与案例状态](README.md)
+
+## 全文语言统修
+
+正式新建写作默认启用。启动或接入时可用 `--no-voice-edit` 关闭，历史工作目录沿用原配置。正文保存并通过程序检查后，工作目录生成 `voice_request.json`。有脱敏和数据外发要求时，先核对其中的完整正文。
+
+- 原生路线运行 `python -B socioweave.py write voice-run --work-dir RUN`。沿用已配置的 Codex 提供方，在独立上下文进行一次模型统修。
+- 外部路线运行 `python -B socioweave.py write voice-request --work-dir RUN`，将其中的指令和正文交给外部写作者，再用 `python -B socioweave.py write save-voice --work-dir RUN --response RESULT --request-id ID` 接收 JSON 或 Markdown。ID 使用请求返回的值。
+- 原稿保留在 `manuscript.md`，候选统修稿为 `manuscript.revised.md`，检查记录为 `voice_check.json`。校验发现编号、数字、引语、引用、表格、公式或篇幅变化时，按差异恢复，再用原请求 ID 接收修复稿。后台使用原有参考文献和证据台账核验，模型只接收正文和通用统修指令。
+- 通过结果随原稿、资料和规范哈希绑定。再次运行时可复用，未完成的调用可恢复。正式导出在统修启用时读取通过的统修稿。正常运行只增加一次模型调用。
