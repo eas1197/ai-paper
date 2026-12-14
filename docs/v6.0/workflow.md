@@ -10,7 +10,7 @@ python socioweave.py write start FROZEN_RUN
 python socioweave.py write typeset --work-dir runs/writing_v016/FROZEN_RUN
 ```
 
-初查默认中文 2 篇、英文 1 篇。胜题正式补查中文 19 篇、英文 11 篇。研究设计冻结后才进入 V16。常规篇幅建议为 14,000–20,000 有效正文字符，默认目标 17,000，实际分配参照结构库。
+初查默认中文 2 篇、英文 1 篇。胜题正式补查中文 19 篇、英文 11 篇。研究设计冻结后才进入 V16。常规篇幅建议为 16,000–20,000 有效正文字符，默认目标 18,000，实际分配参照结构库。
 
 以下手工入口供原有运行和明确指定议题的兼容操作。旧正式候选 B/light 初查 5 篇、补查 35 篇。国内题默认初查中文 3 篇、英文 2 篇，补查中文 22 篇、英文 13 篇。国际或跨国议题可在初始化时用 `--literature-allocation allocation.json` 提供分配和学术理由。跨阶段去重。实验模式使用 `--mode dev`，初查和补查各 5 篇，完整实验论文可在初始化时加 `--full-paper`。
 
@@ -46,7 +46,7 @@ $run = '00_项目控制/v009_第9版/runs_candidate/study_001'
 python socioweave.py qual --run $run --attempt attempt_001 --conversion conversion.json --framework framework.json --theory-review REVIEW_DIR
 python socioweave.py qual --run $run --attempt attempt_001 --matrix findings.json
 
-python socioweave.py write start study_001 --mode formal --target-words 17000
+python socioweave.py write start study_001 --mode formal --target-words 18000
 python socioweave.py write status study_001
 python socioweave.py write save-outline --work-dir runs/writing_v016/study_001 --outline-json outline.json
 python socioweave.py write draft-request --work-dir runs/writing_v016/study_001
@@ -70,3 +70,5 @@ python socioweave.py write typeset --work-dir runs/writing_v016/study_001
 - 外部路线运行 `python -B socioweave.py write voice-request --work-dir RUN`，将其中的指令和正文交给外部写作者，再用 `python -B socioweave.py write save-voice --work-dir RUN --response RESULT --request-id ID` 接收 JSON 或 Markdown。ID 使用请求返回的值。
 - 原稿保留在 `manuscript.md`，候选统修稿为 `manuscript.revised.md`，检查记录为 `voice_check.json`。校验发现编号、数字、引语、引用、表格、公式或篇幅变化时，按差异恢复，再用原请求 ID 接收修复稿。后台使用原有参考文献和证据台账核验，模型只接收正文和通用统修指令。
 - 通过结果随原稿、资料和规范哈希绑定。再次运行时可复用，未完成的调用可恢复。正式导出在统修启用时读取通过的统修稿。正常运行只增加一次模型调用。
+
+同一次定性规划先形成 logic_plan，再展开细纲。保存时校验冻结问题、文献共同评述及框架回应，并检查分析维度与经验章节对应。正文继承完整细纲，正式新运行接续一次全文统修和程序保真检查。

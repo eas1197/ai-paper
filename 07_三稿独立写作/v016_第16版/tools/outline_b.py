@@ -90,8 +90,28 @@ def academic_outline(plan):
     return plan
 
 
-def qualitative_instruction(target_words: int) -> str:
-    return f"""{ARGUMENT_PLAN}
+LOGIC_MODE = "qualitative_logic_v1"
+LOGIC_PLAN_INSTRUCTION = """在同一次生成中先完成逻辑大纲，再依据已定大纲编写细纲。JSON 的第一个字段是独立对象 logic_plan，按以下顺序填写：
+- question：照录冻结研究问题。
+- perspectives：字符串列表，按论证需要排列已有文献视角，交代相关研究及其解释。后一组研究回应前一组遗留的疑问。
+- review：共同评述。把这些解释放回同一问题，比较各自的贡献、适用条件和彼此关系，归结合起来已经能够解释什么。
+- gap：据此明确指出仍难解释的具体关系及其困难所在。
+- response：直接说明分析框架怎样回应上述解释困难，明确解释要补充或修正哪一步。
+- dimensions：对象列表，每项包含 name（维度名称）、explanation（解释任务、推导依据及与邻近维度的关系）和 chapter（对应经验章的整数章号，从5开始）。维度数量由论证需要决定，至少两个。
+- answer：据经验材料拟定对同一研究问题的实质回答，交代判断成立的条件与限度。
+细纲落实此大纲。综述末尾的论证单元完成共同评述并引出解释困难，框架开头接续这一困难并展开回应，允许多个自然段共同完成每项论证。前四章分别安排独立功能章，依次为问题提出、文献评述、分析框架、研究材料与分析方法，末章为结论与讨论。问题提出的 sections 仅为内部写作安排，成文不显示小标题。
+分析框架每个维度各有一节，按大纲顺序排列，节标题与维度 name 一致，在首个维度节的开头交代整体回应。framework_layers 的 layer 也按相同顺序使用这些名称。方法后、结论前，每个维度分别对应一个独立经验章，经验章标题按内容拟定。各经验章在 goal 标明本章的解释任务，通往下一经验章的 transition 写清已确立的认识和尚待解释的关系。各节具体叙述和比较可跨段递进，由材料决定展开方式。附齐其他细纲字段。"""
+
+
+def qualitative_instruction(target_words: int, *, logic_mode: bool = False) -> str:
+    output = OUTLINE_OUTPUT
+    opening = ""
+    mapping = "按层展开时各层分别对应独立章或大节。"
+    if logic_mode:
+        opening = LOGIC_PLAN_INSTRUCTION + "\n"
+        mapping = "各维度分别对应独立经验章。"
+        output = output.replace("包含 title", "包含 logic_plan, title")
+    return f"""{opening}{ARGUMENT_PLAN}
 {QUALITATIVE_SECTION_PLAN}
 {TITLE_RULE}
 先读文献与经验，再定框架和章节。比较不同解释时保留既有研究中最有说服力的版本，不把作者未讨论的关系当成作者否定的关系。design_summary 中的设计事实沿用，分析维度与 provisional_explanations 仅供比较，可合并、调整或放弃。
@@ -99,11 +119,13 @@ def qualitative_instruction(target_words: int) -> str:
 把可能的解释放回同一批材料比较，留意哪段经历会使判断不同。优先选择既能解释关键事实又能推进原有认识的主线。换地区、换对象或并列几种理论本身不构成贡献。若已有解释已经适用，就说明材料澄清了什么过程或边界，无需虚构冲突或创新。
 在 selections.literature.reason 标明关键文献的作者和年份，概括最接近的解释及共同评述，在 selections.framework.reason 说明本文如何接续该疑问及为何选择这一解释。在相关小节交代综述怎样提出这个疑问、框架怎样据此推导。core_argument 是待展开的中心判断，core_concept 可沿用既有概念，framework_layers 用 layer 和 derivation 记录至少两个相关的分析问题及推导。引言提出疑问，框架推导关系，把个案结局和实质发现留给经验分析。
 再选 structure_library 的选项，含 framework.qualitative_logic、framework.derivation_mode 和 analysis.structure。按既有比例分配约 {target_words} 字，综述与框架合计24%–34%。综述分2–3节。方法交代取材与分析。经验章先讲清行动和互动，再用比较推进或修正解释。结论回到共同评述。
-框架只清晰界定一次核心概念。按层展开时各层分别对应独立章或大节。依据材料选择人物历程、事件过程、跨案比较或混合叙事。为关键人物保留完整经历和互动，避免按理论标签切碎同一件事。章、节标题凝练学术，避免口语问句、操作说明、比喻和拟人。
-{OUTLINE_OUTPUT}"""
+框架只清晰界定一次核心概念。{mapping}依据材料选择人物历程、事件过程、跨案比较或混合叙事。为关键人物保留完整经历和互动，避免按理论标签切碎同一件事。章、节标题凝练学术，避免口语问句、操作说明、比喻和拟人。
+{output}"""
 
 
-def build_outline_request(work_dir: str | Path, *, target_words: int = DEFAULT_WORDS) -> dict:
+def build_outline_request(
+    work_dir: str | Path, *, target_words: int = DEFAULT_WORDS, logic_mode: bool = True
+) -> dict:
     """Build a clean, concise outline generation request driven by structure_library v3 (b.3)."""
     work = Path(work_dir).resolve()
     brief = load_json(work / "clean_brief.json")
@@ -118,7 +140,11 @@ def build_outline_request(work_dir: str | Path, *, target_words: int = DEFAULT_W
 
     if route == "qualitative":
         compact_brief["provisional_explanations"] = compact_brief.pop("propositions_or_hypotheses", [])
-        instruction = qualitative_instruction(target_words)
+        instruction = qualitative_instruction(target_words, logic_mode=logic_mode)
+        if logic_mode:
+            modules = lib["modules"]
+            modules["literature"]["goal"] = "让后一组研究回应前一组留下的问题，最后共同评述各组解释合起来仍待解释的关系。"
+            modules["analysis"]["rules"][0] = "各经验章分别承接一个框架维度，章内可用过程叙述或比较展开。"
     else:
         instruction = (
             f"{QUANTITATIVE_ARGUMENT_PLAN}\n"
@@ -133,8 +159,9 @@ def build_outline_request(work_dir: str | Path, *, target_words: int = DEFAULT_W
             f"7. 目标全文字数约 {target_words} 字。\n"
             f"{OUTLINE_OUTPUT}"
         )
-    if FORMAL_RANGE[0] <= target_words <= FORMAL_RANGE[1]:
-        instruction += "\n正文常规篇幅为14,000–20,000有效字符，按结构库比例和实际论证需要配置各章。"
+    lower, upper = (16000, 20000) if route == "qualitative" else FORMAL_RANGE
+    if lower <= target_words <= upper:
+        instruction += f"\n正文常规篇幅为{lower:,}–{upper:,}有效字符，按结构库比例和实际论证需要配置各章。"
     request = {
         "stage": "writing_b3_outline",
         "route": route,
@@ -143,6 +170,8 @@ def build_outline_request(work_dir: str | Path, *, target_words: int = DEFAULT_W
         "structure_library": lib,
         "clean_brief": compact_brief,
     }
+    if route == "qualitative" and logic_mode:
+        request["outline_mode"] = LOGIC_MODE
     write_json(work / "outline_request.json", request)
     return request
 
@@ -190,10 +219,77 @@ def _validate_argument_units(section: dict, location: str) -> list[str]:
     return errors
 
 
-def validate_outline(outline: dict, route: str | None = None) -> list[str]:
+def _has_text(value) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _validate_logic_plan(outline: dict, question: str | None) -> list[str]:
+    plan = outline.get("logic_plan")
+    if not isinstance(plan, dict):
+        return ["定性写作须先完成逻辑大纲 logic_plan"]
+
+    errors = []
+    for field in ("question", "review", "gap", "response", "answer"):
+        if not _has_text(plan.get(field)):
+            errors.append(f"逻辑大纲缺少 {field}")
+    if _has_text(question) and _has_text(plan.get("question")) and plan["question"].strip() != question.strip():
+        errors.append("逻辑大纲 question 须沿用冻结研究问题")
+    perspectives = plan.get("perspectives")
+    if not isinstance(perspectives, list) or not perspectives or not all(map(_has_text, perspectives)):
+        errors.append("逻辑大纲 perspectives 须为非空字符串列表")
+
+    dimensions = plan.get("dimensions")
+    if not isinstance(dimensions, list) or len(dimensions) < 2:
+        errors.append("逻辑大纲须有至少两个分析维度")
+        return errors
+    names = []
+    for index, dimension in enumerate(dimensions, 5):
+        if not isinstance(dimension, dict):
+            errors.append(f"经验第{index}章对应的维度须为对象")
+            continue
+        if not _has_text(dimension.get("name")) or not _has_text(dimension.get("explanation")):
+            errors.append(f"经验第{index}章对应的维度须有名称和推导说明")
+        else:
+            names.append(dimension["name"].strip())
+        chapter = dimension.get("chapter")
+        if type(chapter) is not int or chapter != index:
+            errors.append(f"逻辑大纲维度须按顺序对应经验第{index}章")
+    if len(set(names)) != len(names):
+        errors.append("分析维度名称须各不相同")
+
+    chapters = outline.get("chapters")
+    if not isinstance(chapters, list) or any(not isinstance(ch, dict) for ch in chapters):
+        return errors + ["细纲 chapters 须为章节对象列表"]
+    functions = ["problem", "literature", "framework", "method"] + ["analysis"] * len(dimensions) + ["conclusion"]
+    if [_chapter_modules(ch) for ch in chapters] != [{module} for module in functions]:
+        return errors + ["细纲须依次设置前四个独立功能章、每个维度的独立经验章及结论与讨论"]
+    for chapter, module in zip(chapters, functions):
+        if module in FUNCTION_TITLES and chapter.get("title") != FUNCTION_TITLES[module]:
+            errors.append(f"{module} 章标题须为「{FUNCTION_TITLES[module]}」")
+    sections = chapters[2].get("sections")
+    if (not isinstance(sections, list) or len(sections) != len(dimensions)
+        or [str(sec.get("title", "")).strip() for sec in sections if isinstance(sec, dict)] != names):
+        errors.append("分析框架各节标题须按顺序对应逻辑大纲各维度")
+    layers = outline.get("framework_layers")
+    if (not isinstance(layers, list) or len(layers) != len(dimensions)
+        or [str(layer.get("layer", "")).strip() for layer in layers
+            if isinstance(layer, dict) and _has_text(layer.get("derivation"))] != names):
+        errors.append("framework_layers 须按顺序对应逻辑大纲各维度并提供推导")
+    for index, chapter in enumerate(chapters[4:-2], 5):
+        if not _has_text(chapter.get("transition")):
+            errors.append(f"经验第{index}章缺少到下一经验章的论证过渡 transition")
+    return errors
+
+
+def validate_outline(
+    outline: dict, route: str | None = None, *, require_logic: bool = False, question: str | None = None
+) -> list[str]:
     """Deterministically validate structure_library v3 selections, concept derivation, 1-to-1 mapping, and ratios."""
     errors: list[str] = []
     actual_route = route or outline.get("route") or "qualitative"
+    logic_mode = actual_route == "qualitative" and (require_logic or "logic_plan" in outline)
+    if logic_mode:
+        errors.extend(_validate_logic_plan(outline, question))
     lib = load_structure_library(actual_route)["modules"]
     if actual_route not in {"qualitative", "quantitative"}:
         errors.append(f"不支持的研究路线: {actual_route}")
@@ -270,6 +366,9 @@ def validate_outline(outline: dict, route: str | None = None) -> list[str]:
     analysis_chapters: list[dict] = []
 
     for idx, ch in enumerate(chapters, 1):
+        if not isinstance(ch, dict):
+            errors.append(f"第{idx}章须为对象")
+            continue
         title = str(ch.get("title", "")).strip()
         if not title:
             errors.append(f"第{idx}章缺少标题")
@@ -300,11 +399,17 @@ def validate_outline(outline: dict, route: str | None = None) -> list[str]:
         elif "literature" in mods and "framework" in mods:
             lit_in_ch = sum(
                 1 for sec in sections
-                if sec.get("role") == "literature" or (sec.get("role") != "framework" and "框架" not in str(sec.get("title", "")))
+                if isinstance(sec, dict) and (sec.get("role") == "literature"
+                    or (sec.get("role") != "framework" and "框架" not in str(sec.get("title", ""))))
             )
             lit_section_count += lit_in_ch
 
         for s_idx, sec in enumerate(sections, 1):
+            if not isinstance(sec, dict):
+                errors.append(f"第{idx}章第{s_idx}节须为对象")
+                continue
+            if logic_mode and not _uses_argument_units(sec, actual_route):
+                errors.append(f"第{idx}章第{s_idx}节须提供写作思路和论证单元")
             stitle = str(sec.get("title", "")).strip()
             if not stitle:
                 errors.append(f"第{idx}章第{s_idx}节缺少标题")
@@ -436,7 +541,8 @@ def render_outline_markdown(outline: dict) -> str:
         lines.append("")
         for s_idx, sec in enumerate(ch.get("sections", []), 1):
             role_tag = f"［{sec.get('role')}］" if sec.get("role") else ""
-            lines.append(f"#### {idx}.{s_idx} {sec.get('title', '')}{role_tag}")
+            if "logic_plan" not in outline or idx != 1:
+                lines.append(f"#### {idx}.{s_idx} {sec.get('title', '')}{role_tag}")
             if sec.get("goal"):
                 lines.append(f"- 本节目标：{sec.get('goal')}")
             if _uses_argument_units(sec, route):
@@ -463,7 +569,15 @@ def save_outline(work_dir: str | Path, outline: dict) -> dict:
     """Validate and freeze outline JSON + Markdown."""
     work = Path(work_dir).resolve()
     brief = load_json(work / "clean_brief.json")
-    errors = validate_outline(outline, route=brief["route"])
+    request_path = work / "outline_request.json"
+    require_logic = (
+        brief["route"] == "qualitative"
+        and request_path.is_file()
+        and load_json(request_path).get("outline_mode") == LOGIC_MODE
+    )
+    errors = validate_outline(
+        outline, route=brief["route"], require_logic=require_logic, question=brief.get("research_question")
+    )
     if not errors and brief["route"] == "qualitative" and all(
         "composition_note" in s for ch in outline["chapters"] for s in ch["sections"]
     ):
@@ -476,5 +590,7 @@ def save_outline(work_dir: str | Path, outline: dict) -> dict:
         result["outline_json"] = str(json_path)
         result["outline_md"] = str(md_path)
         result["outline_sha256"] = sha256_file(json_path)
+        if brief["route"] == "qualitative" and "logic_plan" in outline:
+            result["logic_plan_json"] = str(write_json(work / "logic_plan.json", outline["logic_plan"]))
     write_json(work / "outline_check.json", result)
     return result

@@ -40,7 +40,16 @@ def configure(work, value):
 def request(work):
     work = Path(work)
     text = (work / "manuscript.md").read_text(encoding="utf-8-sig")
-    return {"instruction": INSTRUCTION, "payload": {"manuscript": text}}
+    plan_path = work / "outline.json"
+    plan = load_json(plan_path) if plan_path.is_file() else {}
+    instruction = INSTRUCTION
+    if plan.get("logic_plan"):
+        instruction += ("\n从引言读到结论，核对结论是否直接回答原问题，综述的评述能否引出框架，"
+                        "各经验章是否分别展开相应维度。以全文已有内容理顺这些联系，不擅改判断。"
+                        "保留具体叙述和必要转折，去掉防御口吻。")
+        if 16000 <= plan.get("target_words", 0) <= 20000:
+            instruction += "保留16,000—20,000有效正文字符。"
+    return {"instruction": instruction, "payload": {"manuscript": text}}
 
 
 def receipt_inputs(work):

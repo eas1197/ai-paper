@@ -112,6 +112,17 @@ def build_draft_request(work_dir: str | Path) -> dict:
             "经验分析与框架层次一一对应；每一个分析点内部必须按四步推演推进（先把核心事情经过说清楚 -> 推出第一层机制 -> 带入对照案例逐层推出条件分化 -> 收束过渡），"
             "禁止在一个分析节里连续用“第一条路径是/第二条路径是”“第一种回应是/第二种回应是”“首先/其次/最后”平铺罗列案例。\n"
         )
+    if qualitative and outline.get("logic_plan"):
+        analysis_guidance = analysis_guidance[:analysis_guidance.index("6. 经验章")] + (
+            "6. 以 logic_plan 为全文依据。问题提出落在一个清楚的问题上，结论开头直接给出经过材料检验的回答，"
+            "并说明它怎样修正综述中最接近的解释。把初拟回答视为可修正的判断。"
+            "综述结束时评议已有解释的适用条件和推断困难。框架由此推导各维度，"
+            "每个维度按次序对应一个独立经验章。沿用细纲章名和框架节名，按中文序号编号。"
+            "经验中充分写出行动、回应和转折，后一章接续前一章尚待说明的关系。"
+            "保留原话、场景和必要的解释篇幅，不用固定步骤切割段落。\n"
+        )
+        if FORMAL_RANGE[0] <= outline.get("target_words", 0) <= FORMAL_RANGE[1]:
+            analysis_guidance += "有效正文16,000—20,000字符，依细纲配置展开。\n"
     instruction = (
         "请严格按照 outline（已审定细纲 b.3）、clean_brief（已冻结的文献与一手案例材料）和 language_library（语言库 v2）撰写完整学术论文。\n"
         "依照语言库 rules.outline_to_prose 落实完整细纲。task、goal、transition、reason 等字段中，"
@@ -164,7 +175,7 @@ def _length_report(outline, chapter_chars, body_chars, warnings):
     from outline_b import _chapter_modules, load_structure_library
     plan = outline.get("chapters", [])
     target = outline.get("target_words") or sum(ch.get("target_words", 0) for ch in plan)
-    lo, hi = FORMAL_RANGE
+    lo, hi = FORMAL_RANGE if outline.get("logic_plan") else (14000, 20000)
     if target and not lo <= target <= hi:
         lo, hi = round(target * .8), round(target * 1.2)
     if not lo <= body_chars <= hi:
@@ -352,6 +363,19 @@ def check_manuscript(work_dir: str | Path, markdown_text: str, references: list[
                 errors.append(f"功能章标题应为{name}")
             if "problem" in mods and re.search(r"(?m)^\s*(?:#{3,6}\s|（[一二三四五六七八九十]+）)", block):
                 errors.append("问题提出不设小标题")
+    if route == "qualitative" and outline.get("logic_plan"):
+        expected = [ch["title"] for ch in outline["chapters"]]
+        actual = [re.sub(r"^[一二三四五六七八九十]+、\s*", "", t) for t in h2_headings]
+        if actual != expected:
+            errors.append("正文章序或标题与逻辑大纲不符")
+        blocks = re.split(r"(?m)^##[ \t]+", markdown_text)[1:]
+        blocks = [b for b in blocks if b.splitlines() and b.splitlines()[0].strip() not in ("摘要", "内容提要")]
+        if len(blocks) >= 3:
+            sections = re.findall(r"(?m)^### +(?:（[一二三四五六七八九十]+）)? *(.+?) *$", blocks[2])
+            if sections != [item["name"] for item in outline["logic_plan"]["dimensions"]]:
+                errors.append("正文分析框架各节与大纲维度不符")
+        if FORMAL_RANGE[0] <= outline.get("target_words", 0) <= FORMAL_RANGE[1] and not FORMAL_RANGE[0] <= body_chars <= FORMAL_RANGE[1]:
+            errors.append("正式正文应为16000至20000有效字符")
     expected_chapters = len(outline.get("chapters", []))
     if expected_chapters and len(h2_headings) != expected_chapters:
         warnings.append(f"正文章节数({len(h2_headings)})与细纲章节数({expected_chapters})不同")

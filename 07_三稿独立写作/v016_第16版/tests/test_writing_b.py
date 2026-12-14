@@ -198,7 +198,7 @@ class WritingB3PipelineTest(unittest.TestCase):
             lit.write_text(json.dumps(data), encoding="utf-8")
             ingest_candidate_run(src, work)
             frozen = load_json(work / "clean_brief.json")
-            request = build_outline_request(work, target_words=17000)
+            request = build_outline_request(work, target_words=17000, logic_mode=False)
             brief = request["clean_brief"]
             self.assertEqual(brief["provisional_explanations"], frozen["propositions_or_hypotheses"])
             self.assertEqual(brief["literature"][0]["abstract_locator"], "首页")
@@ -224,7 +224,7 @@ class WritingB3PipelineTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp) / "writing"
             ingest_candidate_run(_make_fake_upstream(Path(tmp)), work)
-            req = build_outline_request(work)
+            req = build_outline_request(work, logic_mode=False)
             self.assertIn("composition_note", req["instruction"])
             self.assertIn("argument_units", req["instruction"])
             plan = _sample_outline_v3()
@@ -325,7 +325,7 @@ class WritingB3PipelineTest(unittest.TestCase):
             brief = load_json(work / "clean_brief.json")
             self.assertNotIn("evidence_boundary", brief)
 
-            req = build_outline_request(work)
+            req = build_outline_request(work, logic_mode=False)
             self.assertEqual(req["stage"], "writing_b3_outline")
 
             res_outline = save_outline(work, _sample_outline_v3())

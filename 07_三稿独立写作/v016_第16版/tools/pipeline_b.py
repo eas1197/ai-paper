@@ -192,7 +192,7 @@ def cmd_voice(args):
         payload = load_json(path) if path.suffix.lower() == ".json" else {
             "manuscript": path.read_text(encoding="utf-8-sig")}
         report = voice_b.receive(work, payload["manuscript"], args.request_id)
-    print(json.dumps(report, ensure_ascii=False, indent=2))
+    print(json.dumps(report, ensure_ascii=True, indent=2))
     if report.get("status") == "needs_recovery":
         sys.exit(1)
 
