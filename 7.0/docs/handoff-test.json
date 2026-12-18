@@ -1,0 +1,12 @@
+{
+  "offline": true,
+  "created": true,
+  "clipboard": true,
+  "sharedProject": true,
+  "checkpoint": "writing/outline_check.json",
+  "originalUnchanged": true,
+  "downstream": "draft_request",
+  "liveRefresh": true,
+  "apiDisabled": true,
+  "modelCalls": 0
+}

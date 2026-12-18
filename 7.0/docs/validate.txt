@@ -1,0 +1,7 @@
+{
+  "framework_valid": true,
+  "problems": [],
+  "database_table_count": 33,
+  "research_gates_evaluated": false,
+  "note": "通过表示框架校验有效，研究关卡以对应报告为准。"
+}

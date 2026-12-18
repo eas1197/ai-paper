@@ -1,0 +1,50 @@
+{
+  "module_id": "07",
+  "name": "论文写作（默认写作b.3 / v016 极简结构与语言库流程）",
+  "version": 16,
+  "version_label": "第16版",
+  "entrypoint": "tools/pipeline_b.py",
+  "schema_version": 1,
+  "framework_status": "ready",
+  "business_status": "active",
+  "depends_on": [
+    "02",
+    "03",
+    "04",
+    "05",
+    "06"
+  ],
+  "expected_artifacts": [
+    "manifest.json",
+    "clean_brief.json",
+    "source_ledger.json",
+    "outline_request.json",
+    "outline.json",
+    "细纲.md",
+    "outline_check.json",
+    "draft_request.json",
+    "manuscript.md",
+    "references.json",
+    "draft_check.json",
+    "typeset_report.json"
+  ],
+  "folders": [
+    "libraries",
+    "tools",
+    "tests"
+  ],
+  "execution_scope": "research",
+  "writing_modes": [
+    "single"
+  ],
+  "default_typeset_profile": "china_social_sciences",
+  "libraries": {
+    "structure_library": "07_三稿独立写作/v016_第16版/libraries/structure_library.json",
+    "language_library": "07_三稿独立写作/v016_第16版/libraries/language_library.json",
+    "spec_document": "语言库与结构库要求.md"
+  },
+  "legacy_preserved": {
+    "v014": "07_三稿独立写作/v014_第14版",
+    "v015": "07_三稿独立写作/v015_第15版"
+  }
+}

@@ -1,0 +1,168 @@
+................................................................................
+----------------------------------------------------------------------
+Ran 80 tests in 15.714s
+
+OK
+=== SocioWeave (社研经纬) Offline Demo ===
+
+[1/4] Topic Incubator & Anti-Narrowing Gate:
+  - Defensive narrowing step -> {'allowed': False, 'reason': '禁止防御性收缩：仅靠加限定条件或删群体缩小范围不构成有效改题'}
+  - Single merged-review step -> {'allowed': True, 'reason': '一次合并审查吸收线索，主问题保持简洁稳定'}
+  - validate_revision_steps([good_step]) -> True
+
+[2/4] Dual-Track Card Contract & Explanatory-First Ranking:
+  - Quant card valid: True
+  - Recommended primary: 学校统一安排晚自习后，不同家庭背景学生的校外付费补习时间差距会缩小吗？
+
+[3/4] Writing Quality Gate (V14 L06 Defensive-Prose Detector):
+  - Sample text flagged count: 2 | rules: ['L06']
+
+[4/4] Running Core v009 & Default v016 Writing Test Suites:
+{
+  "status": "topic_selected",
+  "run_id": "handoffrun",
+  "winner": "C01",
+  "discipline": "\u793e\u4f1a\u5b66",
+  "case_source": "local",
+  "three_paper_receipt": "c27ba4be79d527618912e605cf0b0a5d2697e1c5ecfa9a0cffbb8b99f859a02f",
+  "decision": {
+    "input_sha256": "a361f82337aa174b28bf94119e4dc323f56637d1e9b11ccf0e91520916b6bffd",
+    "shortlist": [
+      "C01"
+    ],
+    "decisions": [
+      {
+        "id": "C01",
+        "decision": "keep",
+        "reason": "\u7406\u8bba\u89e3\u91ca\u529b\u66f4\u5f3a"
+      },
+      {
+        "id": "C02",
+        "decision": "drop",
+        "reason": "\u62bd\u8c61\u5c42\u6b21\u7565\u5f31"
+      }
+    ]
+  }
+}
+{
+  "winner": "C02"
+}
+{
+  "winner": "C02"
+}
+{
+  "status": "topic_selected",
+  "run_id": "testrun",
+  "winner": "C01",
+  "discipline": "\u4eba\u7c7b\u5b66",
+  "case_source": "web",
+  "three_paper_receipt": "e46008a6112cd60208ee189b4841da18a279b89a38346c2d9f55e44197d7d08f",
+  "decision": {
+    "input_sha256": "e67981eeef812e2ec50b08d0569afd4e0171a834b6ed6060408cfb19c0f4a358",
+    "shortlist": [
+      "C01"
+    ],
+    "decisions": [
+      {
+        "id": "C01",
+        "decision": "keep",
+        "reason": "\u6838\u5fc3\u5b66\u672f\u95ee\u9898\u62bd\u8c61\u5c42\u6b21\u4e0e\u7406\u8bba\u6f5c\u529b\u66f4\u9ad8\u3002"
+      },
+      {
+        "id": "C02",
+        "decision": "drop",
+        "reason": "\u6838\u5fc3\u5b66\u672f\u95ee\u9898\u62bd\u8c61\u5c42\u6b21\u4e0e\u7406\u8bba\u6f5c\u529b\u66f4\u9ad8\u3002"
+      },
+      {
+        "id": "C03",
+        "decision": "drop",
+        "reason": "\u6838\u5fc3\u5b66\u672f\u95ee\u9898\u62bd\u8c61\u5c42\u6b21\u4e0e\u7406\u8bba\u6f5c\u529b\u66f4\u9ad8\u3002"
+      }
+    ]
+  }
+}
+{
+  "status": "topic_selected",
+  "run_id": "testrun",
+  "winner": "C01",
+  "discipline": "\u4eba\u7c7b\u5b66",
+  "case_source": "web",
+  "three_paper_receipt": "e46008a6112cd60208ee189b4841da18a279b89a38346c2d9f55e44197d7d08f",
+  "decision": {
+    "input_sha256": "e67981eeef812e2ec50b08d0569afd4e0171a834b6ed6060408cfb19c0f4a358",
+    "shortlist": [
+      "C01"
+    ],
+    "decisions": [
+      {
+        "id": "C01",
+        "decision": "keep",
+        "reason": "\u6838\u5fc3\u5b66\u672f\u95ee\u9898\u62bd\u8c61\u5c42\u6b21\u4e0e\u7406\u8bba\u6f5c\u529b\u66f4\u9ad8\u3002"
+      },
+      {
+        "id": "C02",
+        "decision": "drop",
+        "reason": "\u6838\u5fc3\u5b66\u672f\u95ee\u9898\u62bd\u8c61\u5c42\u6b21\u4e0e\u7406\u8bba\u6f5c\u529b\u66f4\u9ad8\u3002"
+      },
+      {
+        "id": "C03",
+        "decision": "drop",
+        "reason": "\u6838\u5fc3\u5b66\u672f\u95ee\u9898\u62bd\u8c61\u5c42\u6b21\u4e0e\u7406\u8bba\u6f5c\u529b\u66f4\u9ad8\u3002"
+      }
+    ]
+  }
+}
+{
+  "status": "topic_selected",
+  "run_id": "testrun",
+  "winner": "C01",
+  "discipline": "\u793e\u4f1a\u5b66",
+  "case_source": "local",
+  "three_paper_receipt": "b5c788b409a1b7f861e041f90fc1da038e5f64987403538ec0ad6b471df145e6",
+  "decision": {
+    "input_sha256": "0829e5bbe9255117e0a768cd43bd4aab57ad5e49f958f4143a8d6988a329c4f9",
+    "shortlist": [
+      "C01"
+    ],
+    "decisions": [
+      {
+        "id": "C01",
+        "decision": "keep",
+        "reason": "\u6838\u5fc3\u5b66\u672f\u95ee\u9898\u62bd\u8c61\u5c42\u6b21\u4e0e\u7406\u8bba\u6f5c\u529b\u66f4\u9ad8\u3002"
+      },
+      {
+        "id": "C02",
+        "decision": "drop",
+        "reason": "\u6838\u5fc3\u5b66\u672f\u95ee\u9898\u62bd\u8c61\u5c42\u6b21\u4e0e\u7406\u8bba\u6f5c\u529b\u66f4\u9ad8\u3002"
+      }
+    ]
+  }
+}
+{
+  "status": "topic_selected",
+  "run_id": "testrun",
+  "winner": "C01",
+  "discipline": "\u793e\u4f1a\u5b66",
+  "case_source": "local",
+  "three_paper_receipt": "b5c788b409a1b7f861e041f90fc1da038e5f64987403538ec0ad6b471df145e6",
+  "decision": {
+    "input_sha256": "0829e5bbe9255117e0a768cd43bd4aab57ad5e49f958f4143a8d6988a329c4f9",
+    "shortlist": [
+      "C01"
+    ],
+    "decisions": [
+      {
+        "id": "C01",
+        "decision": "keep",
+        "reason": "\u6838\u5fc3\u5b66\u672f\u95ee\u9898\u62bd\u8c61\u5c42\u6b21\u4e0e\u7406\u8bba\u6f5c\u529b\u66f4\u9ad8\u3002"
+      },
+      {
+        "id": "C02",
+        "decision": "drop",
+        "reason": "\u6838\u5fc3\u5b66\u672f\u95ee\u9898\u62bd\u8c61\u5c42\u6b21\u4e0e\u7406\u8bba\u6f5c\u529b\u66f4\u9ad8\u3002"
+      }
+    ]
+  }
+}
+
+Demo Summary: 80 core tests run, 0 failures, 0 errors.

@@ -1,0 +1,4 @@
+core/engine/** -text
+*.cmd text eol=crlf
+*.png binary
+tests/history/*.txt -text

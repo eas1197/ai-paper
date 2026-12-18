@@ -1,0 +1,65 @@
+{
+  "head": "e556bed556c8a31a6687d40d6df97d6d8dccd418",
+  "status_unchanged": true,
+  "checked": 1695,
+  "source_hash_changes": [],
+  "engine_hash_changes": [],
+  "counts": {
+    "history-review-before-reuse": 187,
+    "engine": 1194,
+    "historical-output": 299,
+    "planning": 15
+  },
+  "patch_postimage_and_HEAD": {
+    "00_项目控制/v009_第9版/tests/test_academic_selection.py": [
+      "b727570",
+      "b44d219",
+      "unresolved"
+    ],
+    "00_项目控制/v009_第9版/tests/test_local_case_source.py": [
+      "0905c1f",
+      "0905c1f",
+      "625f1ba Integrate V16 theory development and document research standards"
+    ],
+    "00_项目控制/v009_第9版/tools/academic_question.py": [
+      "88523f4",
+      "76da951",
+      "unresolved"
+    ],
+    "00_项目控制/v009_第9版/tools/event_protocol.py": [
+      "1a64282",
+      "1a64282",
+      "625f1ba Integrate V16 theory development and document research standards"
+    ],
+    "00_项目控制/v009_第9版/tools/local_case_source.py": [
+      "5c361e3",
+      "9149636",
+      "unresolved"
+    ],
+    "00_项目控制/v009_第9版/tools/staged_topic.py": [
+      "4cb03d3",
+      "28ae85e",
+      "unresolved"
+    ],
+    "00_项目控制/v009_第9版/tools/topic_funnel.py": [
+      "9be765e",
+      "9be765e",
+      "625f1ba Integrate V16 theory development and document research standards"
+    ],
+    "00_项目控制/v009_第9版/tools/topic_selection.py": [
+      "29f064a",
+      "e48925f",
+      "unresolved"
+    ],
+    "11_文献采集适配/v007_第7版/tools/codex_literature.py": [
+      "ea021b5",
+      "ea021b5",
+      "625f1ba Integrate V16 theory development and document research standards"
+    ],
+    "RESEARCH_STANDARDS.md": [
+      "54ab762",
+      "54ab762",
+      "625f1ba Integrate V16 theory development and document research standards"
+    ]
+  }
+}

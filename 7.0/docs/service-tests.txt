@@ -1,0 +1,44 @@
+test_commands_are_read_only_and_resume_the_existing_funnel (test_engine.EngineTests.test_commands_are_read_only_and_resume_the_existing_funnel) ... ok
+test_handoff_then_frozen_writing_then_voice_and_export (test_engine.EngineTests.test_handoff_then_frozen_writing_then_voice_and_export) ... ok
+test_local_material_cannot_escape_the_workspace (test_engine.EngineTests.test_local_material_cannot_escape_the_workspace) ... ok
+test_prepare_publishes_isolated_copy_and_preserves_existing_state (test_engine.EngineTests.test_prepare_publishes_isolated_copy_and_preserves_existing_state) ... ok
+test_real_v16_start_with_existing_offline_fixture (test_engine.EngineTests.test_real_v16_start_with_existing_offline_fixture) ... ok
+test_checkpoint_and_version (test_http.LocalTests.test_checkpoint_and_version) ... 127.0.0.1 - - [17/Dec/2026 15:43:16] "POST /api/create HTTP/1.1" 200 -
+127.0.0.1 - - [17/Dec/2026 15:43:16] "POST /api/upload?id=96086c808fd2&path=group/review_report.json HTTP/1.1" 200 -
+127.0.0.1 - - [17/Dec/2026 15:43:16] "POST /api/upload?id=96086c808fd2&path=group/review_report.json HTTP/1.1" 400 -
+127.0.0.1 - - [17/Dec/2026 15:43:16] "POST /api/upload?id=96086c808fd2&path=group/review_report-2.json HTTP/1.1" 200 -
+127.0.0.1 - - [17/Dec/2026 15:43:16] "GET /api/state HTTP/1.1" 200 -
+ok
+test_isolation (test_http.LocalTests.test_isolation) ... 127.0.0.1 - - [17/Dec/2026 15:43:17] "POST /api/create HTTP/1.1" 200 -
+127.0.0.1 - - [17/Dec/2026 15:43:17] "POST /api/upload?id=caad86e3628c&path=../server.py HTTP/1.1" 400 -
+127.0.0.1 - - [17/Dec/2026 15:43:17] "POST /api/upload?id=caad86e3628c&path=%2e%2e/x.txt HTTP/1.1" 400 -
+127.0.0.1 - - [17/Dec/2026 15:43:17] "POST /api/upload?id=caad86e3628c&path=C:/x.txt HTTP/1.1" 400 -
+127.0.0.1 - - [17/Dec/2026 15:43:17] "POST /api/upload?id=caad86e3628c&path=CON.txt HTTP/1.1" 400 -
+127.0.0.1 - - [17/Dec/2026 15:43:17] "POST /api/upload?id=caad86e3628c&path=foo.exe HTTP/1.1" 400 -
+127.0.0.1 - - [17/Dec/2026 15:43:17] "POST /api/settings HTTP/1.1" 400 -
+127.0.0.1 - - [17/Dec/2026 15:43:17] "POST /api/run HTTP/1.1" 400 -
+127.0.0.1 - - [17/Dec/2026 15:43:17] "GET /api/file?id=caad86e3628c&path=project.json HTTP/1.1" 400 -
+ok
+test_pause_at_command_boundary (test_http.LocalTests.test_pause_at_command_boundary) ... 127.0.0.1 - - [17/Dec/2026 15:43:17] "POST /api/create HTTP/1.1" 200 -
+127.0.0.1 - - [17/Dec/2026 15:43:17] "POST /api/run HTTP/1.1" 200 -
+127.0.0.1 - - [17/Dec/2026 15:43:17] "POST /api/pause HTTP/1.1" 200 -
+127.0.0.1 - - [17/Dec/2026 15:43:17] "GET /api/state HTTP/1.1" 200 -
+127.0.0.1 - - [17/Dec/2026 15:43:18] "GET /api/state HTTP/1.1" 200 -
+ok
+test_settings (test_http.LocalTests.test_settings) ... 127.0.0.1 - - [17/Dec/2026 15:43:18] "POST /api/create HTTP/1.1" 200 -
+127.0.0.1 - - [17/Dec/2026 15:43:18] "POST /api/settings HTTP/1.1" 200 -
+127.0.0.1 - - [17/Dec/2026 15:43:18] "GET /api/state HTTP/1.1" 200 -
+ok
+test_stata_metadata (test_http.LocalTests.test_stata_metadata) ... 127.0.0.1 - - [17/Dec/2026 15:43:19] "POST /api/create HTTP/1.1" 200 -
+127.0.0.1 - - [17/Dec/2026 15:43:19] "POST /api/create HTTP/1.1" 200 -
+127.0.0.1 - - [17/Dec/2026 15:43:19] "POST /api/upload?id=2ce87135cc36&path=example.dta HTTP/1.1" 200 -
+127.0.0.1 - - [17/Dec/2026 15:43:19] "POST /api/run HTTP/1.1" 200 -
+127.0.0.1 - - [17/Dec/2026 15:43:20] "GET /api/state HTTP/1.1" 200 -
+127.0.0.1 - - [17/Dec/2026 15:43:20] "POST /api/run HTTP/1.1" 200 -
+127.0.0.1 - - [17/Dec/2026 15:43:21] "GET /api/state HTTP/1.1" 200 -
+ok
+
+----------------------------------------------------------------------
+Ran 10 tests in 7.374s
+
+OK

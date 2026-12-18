@@ -1,0 +1,66 @@
+e556bed556c8a31a6687d40d6df97d6d8dccd418
+ M 00_项目控制/v005_第5版/outputs/当前状态.md
+ M README.md
+ M 项目架构.md
+?? 13_评判/v001_第1版/01_评判方法与计算示例.md
+?? 13_评判/v001_第1版/02_评判模块开发路线.md
+?? 13_评判/v001_第1版/03_第一步最小实验任务设计.md
+?? 13_评判/v001_第1版/04_研究交接与续做指南.md
+?? 13_评判/v001_第1版/experiments/exp01_edu_stratification/T1_文献包清单.md
+?? 13_评判/v001_第1版/experiments/exp01_edu_stratification/T2_最小记录模板与规则.md
+?? 13_评判/v001_第1版/experiments/exp01_edu_stratification/T3_背景理论冻结包.md
+?? 13_评判/v001_第1版/experiments/exp01_edu_stratification/T3b_细粒度机制有向图.md
+?? 13_评判/v001_第1版/experiments/exp01_edu_stratification/T4_匿名候选选题池与问题集.md
+?? 13_评判/v001_第1版/experiments/exp01_edu_stratification/T5_双方法盲测与有向图评判对比.md
+?? 13_评判/v001_第1版/experiments/exp01_edu_stratification/T6_扰动测试与基线对照报告.md
+?? 13_评判/v001_第1版/experiments/exp01_edu_stratification/T7_第一步验证裁决与决策日志.md
+?? 13_评判/v001_第1版/模块说明.md
+?? 13_评判/版本索引.md
+?? 6.0C-topic-standards-restore.patch
+?? 研究构想/理论发现与形式化推理/01_原始构想.md
+diff --git a/00_项目控制/v005_第5版/outputs/当前状态.md b/00_项目控制/v005_第5版/outputs/当前状态.md
+index 1ea393f..c5e3343 100644
+--- a/00_项目控制/v005_第5版/outputs/当前状态.md
++++ b/00_项目控制/v005_第5版/outputs/当前状态.md
+@@ -14 +14,4 @@
+ - **选题 v3.0 教育实跑（2026-11-20）**。同一运行 `topic_v3_education_live_20261120` 通过 Sol 初查并交接 G4，1 篇初查摘要实际通过正式复用校验。G4 仍待有效文献，G5 暂未冻结。用户本轮只验收到 G5。逐项见[开发与验收计划](选题v3.0开发与验收计划.md)和[教育课题真实验收](../../v006_第6版/outputs/topic_runs/topic_v3_education_live_20261120/教育课题真实验收.md)。
++
++
++- 2026-12-15 评判方向已完成文档规划登记。见[评判模块版本索引](../../../13_评判/版本索引.md)。当前处于研究构想阶段，尚未开发、尚未启用。
+diff --git a/README.md b/README.md
+index a5f30fa..0238879 100644
+--- a/README.md
++++ b/README.md
+@@ -19,2 +19,8 @@
+ 
++## 三个功能方向
++
++- **选题模块**从联网或本地经验材料发现、比较和筛选研究问题。
++- **评判模块**处于研究构想阶段，尚未开发、尚未启用。未来可探索文献及引用网络、论文论证重构、理论命题网络、假设发现、形式化推理与潜在学术贡献评价。见[评判模块版本索引](13_评判/版本索引.md)。
++- **写作模块**由 V16 承接冻结研究，生成论证大纲、细纲和正文，并接续全文语言统修。
++
+ ## 核心功能模块
+diff --git a/项目架构.md b/项目架构.md
+index 8b789a4..9dfbae6 100644
+--- a/项目架构.md
++++ b/项目架构.md
+@@ -4,2 +4,6 @@
+ 
++## 功能方向与规划登记
++
++项目将选题、评判和写作作为三个功能方向。选题与写作沿用现有运行流程。评判方向在 [13_评判](13_评判/版本索引.md) 登记，处于研究构想阶段，尚未开发、尚未启用。拟探索文献及引用网络、论证重构、理论命题网络、假设发现、形式化推理和潜在学术贡献评价。下方架构图展示现行流程。
++
+ ## 一、模块与依赖
+
+patch SHA256 3ba7133912f2992b86413cde2b4767dbc0cea297cb090baeea14415ff9540313
+ .../v009_第9版/tests/test_academic_selection.py  |  625 +++++++++++++++++++
+ .../v009_第9版/tests/test_local_case_source.py   |   43 +
+ .../v009_第9版/tools/academic_question.py        |  105 +++
+ .../v009_第9版/tools/event_protocol.py           |   14 
+ .../v009_第9版/tools/local_case_source.py        |  213 ++++++
+ 00_项目控制/v009_第9版/tools/staged_topic.py |   22 -
+ 00_项目控制/v009_第9版/tools/topic_funnel.py |  103 +++
+ .../v009_第9版/tools/topic_selection.py          |  661 ++++++++++++++++++++
+ .../v007_第7版/tools/codex_literature.py         |   32 +
+ RESEARCH_STANDARDS.md                              |   58 ++
+ 10 files changed, 1841 insertions(+), 35 deletions(-)
