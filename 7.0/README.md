@@ -1,28 +1,85 @@
 # AI-Paper 7.0 · 本地科研工作台
 
-本地开发预览版。原有科研引擎保留在 core/engine。入口和迁移状态见 [功能继承清单](docs/FEATURE_MATRIX.md)，交付边界见 [当前状态](docs/STATUS.md)。
+[返回项目首页](../README.md) · [功能继承清单](docs/FEATURE_MATRIX.md) · [当前状态](docs/STATUS.md) · [开发指南](docs/DEVELOPMENT.md)
 
-## Windows 启动
+7.0 在浏览器中管理本机研究项目。工作台负责保存材料、显示进度、生成任务、校验返回结果和导出成果。AI 智能体负责需要学术判断的工作。两边读取同一个项目，你可以随时回看材料和已经完成的步骤。
 
-本机已配置独立 Python 3.12 虚拟环境，双击 start.cmd，浏览器打开 http://127.0.0.1:8765/ 。保持窗口运行，结束后在窗口按 Ctrl+C。若端口占用，关闭上次启动的服务，或执行 .venv\Scripts\python.exe server.py --port 8766 --open。请勿同时启动多个服务操作同一项目。
+## 1. 安装和启动
 
-新机器先安装 Python 3.12 和 Git，保留完整本地仓库历史，双击 install.cmd 安装 requirements.txt，再运行 start.cmd。安装需要网络。应用静态资源全部本地加载。模型任务依赖旧版支持的 Codex CLI 登录环境或外部文件交接，打开工作台本身无需密钥。未连接模型时可查阅、导入和导出已有合格成果。不要把服务转发到公网。
+建议在 Windows 上安装 Git 和 Python 3.12，使用完整 Git 仓库。下载 ZIP 或浅克隆会缺少部分历史校验需要的记录。
 
-## 使用
+```powershell
+git clone https://github.com/eas1197/ai-paper.git
+cd ai-paper\7.0
+.\install.cmd
+.\start.cmd
+```
 
-1. 新建项目。选题与写作使用原选题漏斗，联网自主选题或本地给定主题。联网 3 选 1、本地 2 选 1，允许无胜者。选题确认转入正式 3＋30。实验与正式选项控制写作。默认篇幅取 V16 的 18000。不要把本地选题理解为断网，背景核查和模型调用可能向外发送资料。
-2. 本地选题导入 DOCX、MD、TXT、CSV。仅归档文件请与研究材料分开。涉及隐私先脱敏并确认授权。应用会在执行前提示。定量入口可编制清单、逐份读取 DTA、SAV、ZSAV、CSV 元数据。分析协议、主模型及旧式运行走原 CLI。
-3. 打开项目查看阶段、文件、日志和下一步。一次只运行一个命令，暂停在命令结束时生效。项目概览点击“复制接管指令”，连同任务粘贴给 Codex 或 Antigravity。智能体通过同一个本地服务读取检查点并提交结果，用户无需手动传递 JSON。独立评阅和模型返回由对应人员或外部智能体完成。准备评阅材料后可在文献页取得任务。导入 review_report.json、external_batch.json、outline_response.json、draft_response.json、voice_response.json 后按可用操作提交。下一版用 review_report-2.json 等，文件名不覆盖。原引擎会验证凭证及响应。已提交响应不会自动反复提交。
-4. 细纲、正文及统修合格后按原版式导出 Word。写作命令执行前保留 writing 历史。重新生成请求后需核验下游证据。项目根目录 workspace 保存全部本地工作，请自行保护和备份。禁止把未经信任的外部项目当作可执行引擎导入。
+已有完整仓库可直接进入 `7.0`。首次运行 `install.cmd` 会创建独立环境并联网安装依赖。看到安装成功提示后运行 `start.cmd`。以后只需双击 `start.cmd`。
 
-## 诊断与开发
+浏览器默认打开 [127.0.0.1:8765](http://127.0.0.1:8765/)。使用期间保持命令窗口开启。服务仅供本机使用，请勿转发到公网。
 
-在项目根目录执行以下 PowerShell 命令。旧 CLI 若要访问指定项目，请先查看项目 ID。用绝对路径向旧 CLI 传递输入文件。
+## 2. 选择 AI 执行方式
 
-    .\.venv\Scripts\python.exe server.py --state
-    .\.venv\Scripts\python.exe socioweave.py --help
-    .\.venv\Scripts\python.exe socioweave.py validate validate
-    .\.venv\Scripts\python.exe socioweave.py quant capabilities
-    .\.venv\Scripts\python.exe socioweave.py --project <ID> quant --help
+| 你要做的事 | 所需环境 |
+| --- | --- |
+| 查看已有项目、导入文件、下载已有成果 | 本地工作台，无需模型密钥 |
+| 让 AI 读材料、选题、评阅或写作 | 在 Codex 或 Antigravity 中打开能访问本机服务和项目目录的会话，使用「外部智能体接管」 |
+| 执行沿用原生模型调用的步骤 | 本机需安装并登录 Codex CLI。工作台发现可执行文件后，仍需确认账号可用 |
+| 直接在工作台填写模型 API 并自动运行 | 预留功能，当前未开放。工作台本地 HTTP 接口供项目操作使用 |
 
-[架构和接口](docs/ARCHITECTURE.md) · [开发](docs/DEVELOPMENT.md) · [测试](docs/TESTING.md) · [决策](docs/DECISIONS.md) · [评判构想](13_评判/版本索引.md)
+**资料留在本机保存，模型处理时仍可能向外发送内容。** 使用访谈、录音转写或私人笔记前，请确认授权范围并脱敏。仅用于归档的文件请与研究输入分开。不要把来源不明的项目当作可执行引擎导入。
+
+## 3. 建立第一个项目
+
+1. 点击「新建项目」，填写名称，选择学科和材料来源。默认学科为社会学。系统设置中的默认值只影响新项目。
+2. **已有访谈或观察笔记**，选择本地，填写主题，导入 DOCX、MD、TXT 或 CSV。案例限定在这些材料内，背景与文献检索仍可联网。**从日常经历中找问题**，选择联网，优先查公开亲历与互动。
+3. 选择「外部智能体接管」，打开项目概览，点击「复制接管指令」。把复制的内容与下面这样的任务一起粘贴给智能体。
+
+> 读取当前项目和检查点，复用已经完成的结果。按项目配置执行到选题结束，给出候选问题、原始材料定位、初查文献及取舍理由。先停在这里，等我确认再做正式补查。
+
+![项目概览与接管入口](docs/screens/overview.png)
+
+4. 保持工作台运行。页面通常每 5 秒刷新一次。查看当前阶段、文件和日志，确认智能体提交的成果已被接收。正常接管无需手动搬运 JSON 文件。
+5. 确认选题后，继续使用同一个项目。换会话时重新复制接管指令，让智能体从已保存的步骤继续。
+
+## 4. 看懂研究进度
+
+| 阶段 | 检查重点 |
+| --- | --- |
+| 选题 | 联网产生 3 个候选，本地产生 2 个。每题初查 3 篇文献，一次横评最多选出 1 题。没有合适题目时可以停止 |
+| 正式文献检索 | 入选题复用初查 3 篇，再补查 30 篇。其他候选的初查数量不计入该题。核对哪些读到正文，哪些只核对了摘要 |
+| 分析与细纲 | 核对问题、文献评述、分析框架、经验章节和结论能否连成一条论证。V16 在同一次规划中先形成论证大纲，再展开细纲 |
+| 写作与导出 | 实验和正式选项控制写作。新建正式定性稿默认按 18,000 有效字符规划，范围 16,000–20,000。默认接续一次全文统修和保真检查，合格后可导出 Word |
+
+定量项目可建立数据清单，读取 DTA、SAV、ZSAV、CSV 文件的元数据。分析协议和主模型仍通过原 CLI 执行。评判模块目前只提供[研究构想](13_评判/版本索引.md)。
+
+## 5. 暂停、恢复与备份
+
+- **暂停**在当前命令结束后生效。关闭服务前等待当前步骤完成，再在命令窗口按 Ctrl+C。重新打开同一项目可读取保存的进度，需要继续执行时按页面提示操作。
+- **备份**请在任务停止后复制整个 `workspace/<项目ID>/`。其中 `project.json` 记录项目配置，`materials/` 保存输入，`engine/` 保存项目专用引擎和运行记录，`writing/`、`history/` 与 `run.log` 保存写作、历史版本和日志。只备份最终 Word 会丢失接续所需的记录。
+- **用量**按线程去重，缓存输入已包含在总输入中。缺少用量记录时无法据此判断实际消耗。
+- **端口占用**时先检查已有服务。确需换端口，可在 `7.0` 目录执行 `.\.venv\Scripts\python.exe server.py --port 8766 --open`。同一项目只用一个服务操作，避免同时运行旧 CLI。
+
+<details>
+<summary>手动交接与命令行诊断</summary>
+
+需要手动交接时，可在文献页领取已准备的评阅任务。按当前步骤导入 `review_report.json`、`external_batch.json`、`outline_response.json`、`draft_response.json` 或 `voice_response.json`，再使用页面提供的操作提交。后续版本使用 `review_report-2.json` 等新文件名。引擎会核验凭证和响应。重新生成上游请求后，需重新核对下游成果的依据。
+
+在 `7.0` 目录运行以下 PowerShell 命令。指定项目时将 `<ID>` 换成实际项目 ID，向旧 CLI 传入文件时使用绝对路径。
+
+```powershell
+.\.venv\Scripts\python.exe server.py --state
+.\.venv\Scripts\python.exe socioweave.py --help
+.\.venv\Scripts\python.exe socioweave.py validate validate
+.\.venv\Scripts\python.exe socioweave.py quant capabilities
+.\.venv\Scripts\python.exe socioweave.py --project "<ID>" quant --help
+```
+
+</details>
+
+## 6. 验收与开发
+
+[接管测试](docs/handoff-test.json)覆盖了创建、接管、细纲提交、恢复和下一步请求生成，使用离线数据。发布时的[历史回归](docs/control-results.md)有 358 项通过、4 项依赖未随仓库发布的私人原件、1 项跳过。完整科研效果需结合实际项目评估。
+
+[架构和接口](docs/ARCHITECTURE.md) · [测试方法](docs/TESTING.md) · [设计决策](docs/DECISIONS.md) · [原版 6.0 使用说明](../6.0/README.md)
